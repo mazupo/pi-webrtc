@@ -375,6 +375,8 @@ void RecorderManager::OpenFile() {
 
         if (av_opt_find(fmt_ctx->priv_data, "hybrid_fragmented", "movflags", 0, 0)) {
             av_opt_set(fmt_ctx->priv_data, "movflags", "+hybrid_fragmented", 0);
+            // Writes each fragment out whole, so a crash leaves no half fragment.
+            fmt_ctx->flush_packets = 1;
         }
 
         if (!(fmt_ctx->oformat->flags & AVFMT_NOFILE) &&

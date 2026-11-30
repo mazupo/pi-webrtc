@@ -1,3 +1,7 @@
+#include <csignal>
+
+#include <boost/asio/signal_set.hpp>
+
 #include "common/latency_tracer.h"
 #include "common/logging.h"
 #include "common/utils.h"
@@ -60,14 +64,29 @@ void Run(const AppConfig &args) {
 
     if (services.empty()) {
         ERROR_PRINT("No signaling service is running.");
-        work_guard.reset();
+        return;
     }
 
     for (auto &service : services) {
         service->Connect();
     }
 
+    // Stopping on these lets the recorders finish their files.
+    boost::asio::signal_set signals(ioc, SIGINT, SIGTERM);
+    signals.async_wait([&ioc](const boost::system::error_code &error, int signal_number) {
+        if (!error) {
+            INFO_PRINT("Stopping on signal %d.", signal_number);
+            ioc.stop();
+        }
+    });
+
     ioc.run();
+
+    // Before the rest, which may take longer to stop.
+    bg_recorder_mgr.reset();
+    if (ondemand_recorder_mgr) {
+        ondemand_recorder_mgr->Stop();
+    }
 }
 
 } // namespace
