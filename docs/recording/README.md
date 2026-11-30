@@ -50,7 +50,9 @@ Every MP4 file has a `.jpg` preview from the same video. Clients use it to draw 
 - `--file-duration` sets the length of each video file: 60 seconds by default. In `snapshot` mode, it is the time between snapshots.
 - `--jpeg-quality` sets the quality of snapshots and thumbnails.
 
-If pi-webrtc stops or the power goes off, the current file still plays, up to about its last second. This needs **FFmpeg 7.1 or newer**.
+When you stop pi-webrtc with Ctrl+C or `systemctl stop`, it finishes the current file first.
+
+If pi-webrtc crashes or the power goes off, the current file still plays, up to about its last second. This needs **FFmpeg 7.1 or newer**.
 
 ## Rotation
 
