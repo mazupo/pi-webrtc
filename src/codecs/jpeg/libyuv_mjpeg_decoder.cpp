@@ -2,6 +2,8 @@
 
 #include <third_party/libyuv/include/libyuv.h>
 
+#include "common/logging.h"
+
 LibyuvMjpegDecoder::LibyuvMjpegDecoder(DecoderConfig config)
     : config_(config) {}
 
@@ -17,6 +19,9 @@ void LibyuvMjpegDecoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
     if (libyuv::MJPGToI420(static_cast<const uint8_t *>(frame_buffer->Data()), frame_buffer->size(),
                            y, width, u, width / 2, v, width / 2, width, height, width,
                            height) != 0) {
+        if (int dropped = dropped_frames_.Add()) {
+            WARN_PRINT("Dropped %d MJPEG frames that did not decode.", dropped);
+        }
         return;
     }
     decoded->SetTimestamp(frame_buffer->timestamp());

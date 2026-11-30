@@ -181,7 +181,7 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> V4L2FrameBuffer::ToI420() {
     if (libyuv::ConvertToI420(src, size_, i420_buffer->MutableDataY(), i420_buffer->StrideY(),
                               i420_buffer->MutableDataU(), i420_buffer->StrideU(),
                               i420_buffer->MutableDataV(), i420_buffer->StrideV(), 0, 0, width_,
-                              height_, width_, height_, libyuv::kRotate0, format_) < 0) {
+                              height_, width_, height_, libyuv::kRotate0, format_) != 0) {
         ERROR_PRINT("libyuv ConvertToI420 Failed");
     }
 
