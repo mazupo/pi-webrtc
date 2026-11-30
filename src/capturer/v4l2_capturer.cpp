@@ -7,12 +7,37 @@
 #include <sys/select.h>
 
 // WebRTC
+#include <third_party/libyuv/include/libyuv.h>
 
 #include "codecs/decoder_factory.h"
 #include "common/latency_tracer.h"
 #include "common/logging.h"
 
 constexpr int kMaxDequeueFailures = 30;
+
+namespace {
+
+// Why a JPEG frame cannot be sent, or nullptr. Adds the end marker some USB cameras leave off.
+const char *JpegProblem(V4L2Buffer &buffer, uint32_t capacity) {
+    if ((buffer.flags & V4L2_BUF_FLAG_ERROR) != 0) {
+        return "the driver marked it broken";
+    }
+    auto *data = static_cast<uint8_t *>(buffer.start);
+    if (libyuv::ValidateJpeg(data, buffer.length)) {
+        return nullptr;
+    }
+    if (buffer.length + 2 <= capacity) {
+        data[buffer.length] = 0xff;
+        data[buffer.length + 1] = 0xd9;
+        buffer.length += 2;
+        if (libyuv::ValidateJpeg(data, buffer.length)) {
+            return nullptr;
+        }
+    }
+    return "not a whole JPEG";
+}
+
+} // namespace
 
 std::shared_ptr<V4L2Capturer> V4L2Capturer::Create(VideoCaptureConfig config) {
     auto ptr = std::make_shared<V4L2Capturer>(config);
@@ -171,6 +196,16 @@ void V4L2Capturer::CaptureImage() {
     dequeue_failures_ = 0;
 
     auto buffer = V4L2Buffer::FromV4L2((uint8_t *)capture_.buffers[buf.index].start, buf, format_);
+    if (format_ == V4L2_PIX_FMT_MJPEG) {
+        if (auto problem = JpegProblem(buffer, capture_.buffers[buf.index].length)) {
+            if (int dropped = dropped_frames_.Add()) {
+                WARN_PRINT("Dropped %d MJPEG frames from /dev/video%d. The last one: %s.", dropped,
+                           camera_id_, problem);
+            }
+            v4l2_util::QueueBuffer(fd_, &buf);
+            return;
+        }
+    }
     auto frame_buffer = V4L2FrameBuffer::Create(width_, height_, buffer);
 
     if (latency::Enabled()) {

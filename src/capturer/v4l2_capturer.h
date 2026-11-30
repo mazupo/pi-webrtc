@@ -8,6 +8,7 @@
 #include "capturer/capture_config.h"
 #include "capturer/video_capturer.h"
 #include "codecs/frame_processor.h"
+#include "common/drop_counter.h"
 #include "common/subject.h"
 #include "common/v4l2_frame_buffer.h"
 #include "common/worker.h"
@@ -43,6 +44,7 @@ class V4L2Capturer : public VideoCapturer {
     bool has_first_keyframe_;
     int dequeue_failures_;
     uint32_t format_;
+    DropCounter dropped_frames_;
     V4L2BufferGroup capture_;
     std::unique_ptr<Worker> worker_;
     std::unique_ptr<FrameProcessor> decoder_;
