@@ -355,27 +355,29 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
                 ERROR_PRINT("Config file '%s' must be a YAML mapping.", config_path.c_str());
                 exit(1);
             }
-            // Convert YAML map to boost config-file (INI-style key=value).
+            // Values go to boost as is. Its config file parser would cut them at "#".
             // bpo::store will not overwrite keys already set by the CLI above.
-            std::istringstream ini;
-            std::string ini_str;
+            bpo::parsed_options parsed(&opts);
+            const auto add = [&](const std::string &key, const YAML::Node &value) {
+                bpo::option option(key, {value.as<std::string>()});
+                // Unknown keys are skipped.
+                option.unregistered = opts.find_nothrow(key, false) == nullptr;
+                parsed.options.push_back(std::move(option));
+            };
             for (auto it = yaml.begin(); it != yaml.end(); ++it) {
+                const auto key = it->first.as<std::string>();
                 if (it->second.IsScalar()) {
-                    ini_str +=
-                        it->first.as<std::string>() + "=" + it->second.as<std::string>() + "\n";
+                    add(key, it->second);
                 } else if (it->second.IsSequence()) {
-                    // A list becomes one line per item, e.g. `cloudflare-room: [lab, door]`.
+                    // A list gives one value per item, e.g. `cloudflare-room: [lab, door]`.
                     for (const auto &item : it->second) {
                         if (item.IsScalar()) {
-                            ini_str +=
-                                it->first.as<std::string>() + "=" + item.as<std::string>() + "\n";
+                            add(key, item);
                         }
                     }
                 }
             }
-            ini.str(ini_str);
-            // allow_unregistered=true so unknown YAML keys don't cause errors
-            bpo::store(bpo::parse_config_file(ini, opts, /*allow_unregistered=*/true), vm);
+            bpo::store(parsed, vm);
         }
 
         bpo::notify(vm);
