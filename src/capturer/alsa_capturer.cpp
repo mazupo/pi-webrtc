@@ -68,6 +68,11 @@ bool AlsaCapturer::CreateFloat32Source() {
     return true;
 }
 
+size_t AlsaCapturer::BytesPerFrame() const {
+    const size_t sample_bytes = sample_format_ == SampleFormat::S16 ? sizeof(int16_t) : 4;
+    return sample_bytes * channels_;
+}
+
 void AlsaCapturer::CaptureSamples() {
     if (!pcm_handle_) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -76,24 +81,33 @@ void AlsaCapturer::CaptureSamples() {
 
     const size_t frames_per_buffer = static_cast<size_t>(frames_per_chunk()); // 10ms
 
+    // A short read, as before an overrun, is filled by the next one.
     const auto frames_read =
-        snd_pcm_readi(pcm_handle_, raw_capture_buffer_.data(), frames_per_buffer);
+        snd_pcm_readi(pcm_handle_, raw_capture_buffer_.data() + frames_filled_ * BytesPerFrame(),
+                      frames_per_buffer - frames_filled_);
     if (frames_read == -EAGAIN) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
         return;
     }
-    if (frames_read == -EPIPE) {
-        snd_pcm_prepare(pcm_handle_);
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        return;
-    }
     if (frames_read < 0) {
-        ERROR_PRINT("ALSA read failed: %s", snd_strerror(static_cast<int>(frames_read)));
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        frames_filled_ = 0;
+        if (frames_read == -EPIPE) {
+            snd_pcm_prepare(pcm_handle_);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } else {
+            ERROR_PRINT("ALSA read failed: %s", snd_strerror(static_cast<int>(frames_read)));
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
         return;
     }
 
-    const size_t sample_count = static_cast<size_t>(frames_read) * channels_;
+    frames_filled_ += static_cast<size_t>(frames_read);
+    if (frames_filled_ < frames_per_buffer) {
+        return;
+    }
+    frames_filled_ = 0;
+
+    const size_t sample_count = frames_per_buffer * channels_;
 
     if (sample_format_ == SampleFormat::Float32) {
         std::memcpy(float_capture_buffer_.data(), raw_capture_buffer_.data(),

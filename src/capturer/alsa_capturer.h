@@ -30,8 +30,11 @@ class AlsaCapturer : public AudioCapturer {
     SampleFormat sample_format_ = SampleFormat::Float32;
     std::vector<uint8_t> raw_capture_buffer_;
     std::vector<float> float_capture_buffer_;
+    // Frames read so far into the 10 ms chunk.
+    size_t frames_filled_ = 0;
 
     bool CreateFloat32Source();
+    size_t BytesPerFrame() const;
     void CaptureSamples();
 };
 
