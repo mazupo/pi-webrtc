@@ -284,6 +284,9 @@ class AudioDeviceBridge : public webrtc::AudioDeviceModule {
             return;
 
         const size_t n_frames = n_samples / n_channels;
+        // Any other length crashes WebRTC's resampler.
+        if (n_frames != static_cast<size_t>(sample_rate_ / 100))
+            return;
 
         if (pcm_buf_.size() < n_samples) {
             pcm_buf_.resize(n_samples);
