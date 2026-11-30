@@ -33,7 +33,7 @@ class AlsaCapturer : public AudioCapturer {
     // Frames read so far into the 10 ms chunk.
     size_t frames_filled_ = 0;
 
-    bool CreateFloat32Source();
+    bool CreateFloat32Source(bool quiet = false);
     size_t BytesPerFrame() const;
     void CaptureSamples();
 };

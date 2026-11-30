@@ -30,7 +30,7 @@ AlsaCapturer::~AlsaCapturer() {
     }
 }
 
-bool AlsaCapturer::CreateFloat32Source() {
+bool AlsaCapturer::CreateFloat32Source(bool quiet) {
     const auto try_set_params = [this](snd_pcm_format_t alsa_fmt, SampleFormat fmt) -> bool {
         const int ret = snd_pcm_set_params(pcm_handle_, alsa_fmt, SND_PCM_ACCESS_RW_INTERLEAVED,
                                            channels_, sample_rate_, 1, kTargetLatencyUs);
@@ -43,7 +43,9 @@ bool AlsaCapturer::CreateFloat32Source() {
 
     int ret = snd_pcm_open(&pcm_handle_, "default", SND_PCM_STREAM_CAPTURE, 0);
     if (ret < 0) {
-        ERROR_PRINT("ALSA open failed: %s", snd_strerror(ret));
+        if (!quiet) {
+            ERROR_PRINT("ALSA open failed: %s", snd_strerror(ret));
+        }
         pcm_handle_ = nullptr;
         return false;
     }
@@ -55,7 +57,9 @@ bool AlsaCapturer::CreateFloat32Source() {
     } else if (try_set_params(SND_PCM_FORMAT_S16_LE, SampleFormat::S16)) {
         INFO_PRINT("ALSA capture format fallback: S16_LE");
     } else {
-        ERROR_PRINT("ALSA set params failed for FLOAT_LE/S32_LE/S16_LE");
+        if (!quiet) {
+            ERROR_PRINT("ALSA set params failed for FLOAT_LE/S32_LE/S16_LE");
+        }
         snd_pcm_close(pcm_handle_);
         pcm_handle_ = nullptr;
         return false;
@@ -75,7 +79,10 @@ size_t AlsaCapturer::BytesPerFrame() const {
 
 void AlsaCapturer::CaptureSamples() {
     if (!pcm_handle_) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        if (CreateFloat32Source(true)) {
+            INFO_PRINT("ALSA capture is back.");
+        }
         return;
     }
 
@@ -91,13 +98,15 @@ void AlsaCapturer::CaptureSamples() {
     }
     if (frames_read < 0) {
         frames_filled_ = 0;
-        if (frames_read == -EPIPE) {
-            snd_pcm_prepare(pcm_handle_);
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        } else {
-            ERROR_PRINT("ALSA read failed: %s", snd_strerror(static_cast<int>(frames_read)));
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const int error = static_cast<int>(frames_read);
+        // An overrun or a suspend recovers in place.
+        if (snd_pcm_recover(pcm_handle_, error, 1) == 0) {
+            return;
         }
+        // Such as an unplugged USB microphone.
+        ERROR_PRINT("ALSA read failed: %s. Trying to reopen it every second.", snd_strerror(error));
+        snd_pcm_close(pcm_handle_);
+        pcm_handle_ = nullptr;
         return;
     }
 
