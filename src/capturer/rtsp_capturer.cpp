@@ -166,7 +166,7 @@ void RtspCapturer::Close() {
 void RtspCapturer::CreateDecoder() {
     decoder_ =
         CreateVideoDecoder({stream_.width, stream_.height, stream_.format, config_.hw_accel});
-    if (!decoder_ && stream_.format != V4L2_PIX_FMT_MJPEG) {
+    if (!decoder_) {
         ERROR_PRINT("Unable to create a decoder for the %s RTSP stream.",
                     v4l2_util::FourccToString(stream_.format).c_str());
         exit(EXIT_FAILURE);
@@ -243,20 +243,17 @@ void RtspCapturer::ReadPacket() {
     has_first_keyframe_ = true;
 
     V4L2FrameBufferRef frame_buffer;
-    if (decoder_ && !prepend) {
-        // Decoders copy the packet inside EmplaceBuffer(), so no copy is needed here.
+    if (!prepend) {
+        // Decoders copy or decode the packet inside EmplaceBuffer(), so no copy is needed here.
         frame_buffer = V4L2FrameBuffer::Create(
             stream_.width, stream_.height,
             V4L2Buffer(packet_->data, stream_.format, packet_->size, -1, flags, timestamp));
     } else {
-        // Copied to prepend the parameter sets, or for MJPEG, which the encoder thread decodes
-        // after the packet is freed.
-        size_t prefix = prepend ? parameter_sets.size() : 0;
+        // Copied to prepend the parameter sets.
+        size_t prefix = parameter_sets.size();
         frame_buffer = V4L2FrameBuffer::Create(stream_.width, stream_.height,
                                                prefix + packet_->size, stream_.format);
-        if (prefix > 0) {
-            memcpy(frame_buffer->MutableData(), parameter_sets.data(), prefix);
-        }
+        memcpy(frame_buffer->MutableData(), parameter_sets.data(), prefix);
         memcpy(frame_buffer->MutableData() + prefix, packet_->data, packet_->size);
         frame_buffer->SetTimestamp(timestamp);
     }
@@ -266,11 +263,6 @@ void RtspCapturer::ReadPacket() {
 }
 
 void RtspCapturer::OnFrame(V4L2FrameBufferRef frame_buffer, timeval timestamp) {
-    if (!decoder_) {
-        SetFrameBuffer(frame_buffer);
-        stream_subject_.Next(frame_buffer);
-        return;
-    }
     decoder_->EmplaceBuffer(frame_buffer, [this, timestamp](V4L2FrameBufferRef decoded_buffer) {
         decoded_buffer->SetTimestamp(timestamp);
         SetFrameBuffer(decoded_buffer);

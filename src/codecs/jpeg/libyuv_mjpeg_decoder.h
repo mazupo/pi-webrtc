@@ -2,8 +2,9 @@
 #define LIBYUV_MJPEG_DECODER_H_
 
 #include "codecs/frame_processor.h"
+#include "common/drop_counter.h"
 
-// Decodes MJPEG to I420 for the hardware scaler and encoder, which cannot take JPEG.
+// Decodes MJPEG to I420 when there is no hardware decoder.
 class LibyuvMjpegDecoder : public FrameProcessor {
   public:
     explicit LibyuvMjpegDecoder(DecoderConfig config);
@@ -16,6 +17,7 @@ class LibyuvMjpegDecoder : public FrameProcessor {
 
   private:
     DecoderConfig config_;
+    DropCounter dropped_frames_;
 };
 
 #endif // LIBYUV_MJPEG_DECODER_H_

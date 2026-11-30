@@ -71,8 +71,9 @@ void V4L2Capturer::Initialize() {
     if (IsCompressedFormat()) {
         decoder_ = CreateVideoDecoder({width_, height_, format_, hw_accel_});
     }
-    if (format_ == V4L2_PIX_FMT_H264 && !decoder_) {
-        ERROR_PRINT("Unable to create a decoder for the H264 camera input.");
+    if (IsCompressedFormat() && !decoder_) {
+        ERROR_PRINT("Unable to create a decoder for the %s camera input.",
+                    v4l2_util::FourccToString(format_).c_str());
         exit(EXIT_FAILURE);
     }
 

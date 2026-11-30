@@ -24,7 +24,7 @@ std::unique_ptr<FrameProcessor> CreateVideoDecoder(DecoderConfig config) {
     if (config.src_pix_fmt == V4L2_PIX_FMT_H264 || config.src_pix_fmt == V4L2_PIX_FMT_HEVC) {
         return FfmpegDecoder::Create(config, config.is_dma_dst);
     }
-    if (config.src_pix_fmt == V4L2_PIX_FMT_MJPEG && config.is_dma_dst) {
+    if (config.src_pix_fmt == V4L2_PIX_FMT_MJPEG) {
         INFO_PRINT("Decoding MJPEG with libyuv.");
         return std::make_unique<LibyuvMjpegDecoder>(config);
     }
