@@ -197,7 +197,7 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
             "Set the microphone sample rate (in Hz).")
         ("no-audio", bpo::bool_switch(&args.no_audio)->default_value(args.no_audio), "Runs without audio source.")
         ("force-alsa", bpo::bool_switch(&args.force_alsa)->default_value(args.force_alsa),
-            "Force using ALSA for audio capture and playout instead of PulseAudio.")
+            "Use ALSA for audio even when PulseAudio runs.")
 #if defined(USE_LIBCAMERA_CAPTURE)
         ("sharpness", bpo::value<float>(&args.video.controls.sharpness)->default_value(args.video.controls.sharpness),
             "Adjust the sharpness of the libcamera output in range 0.0 to 15.99")

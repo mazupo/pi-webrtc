@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <thread>
+#include <unistd.h>
 
 #include <pulse/error.h>
 
@@ -14,6 +15,38 @@ std::shared_ptr<AudioCapturer> PaCapturer::Create(AudioCaptureConfig config) {
     }
     ptr->StartCapture();
     return ptr;
+}
+
+bool PaCapturer::ServerRunning(AudioCaptureConfig config) {
+    pa_sample_spec ss;
+    ss.format = PA_SAMPLE_FLOAT32LE;
+    ss.channels = config.channels;
+    ss.rate = config.sample_rate;
+    // An installed server may still be starting, as at boot.
+    const bool installed =
+        access("/usr/bin/pulseaudio", X_OK) == 0 || access("/usr/bin/pipewire-pulse", X_OK) == 0;
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(installed ? 5 : 0);
+    int error = 0;
+    while (true) {
+        pa_simple *probe = pa_simple_new(nullptr, "Microphone", PA_STREAM_RECORD, nullptr, "probe",
+                                         &ss, nullptr, nullptr, &error);
+        if (probe) {
+            pa_simple_free(probe);
+            return true;
+        }
+        if (error != PA_ERR_CONNECTIONREFUSED || std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+    if (error == PA_ERR_CONNECTIONREFUSED || error == PA_ERR_INVALIDSERVER) {
+        INFO_PRINT("No PulseAudio server: %s", pa_strerror(error));
+        return false;
+    }
+    // Other errors, such as access denied, come from a server that runs.
+    ERROR_PRINT("PulseAudio: %s", pa_strerror(error));
+    return true;
 }
 
 PaCapturer::PaCapturer(AudioCaptureConfig config)

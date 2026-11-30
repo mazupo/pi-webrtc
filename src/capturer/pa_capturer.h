@@ -11,6 +11,8 @@
 class PaCapturer : public AudioCapturer {
   public:
     static std::shared_ptr<AudioCapturer> Create(AudioCaptureConfig config);
+    // False when no PulseAudio server answers, after a short wait if one is installed.
+    static bool ServerRunning(AudioCaptureConfig config);
 
     PaCapturer(AudioCaptureConfig config);
     ~PaCapturer();

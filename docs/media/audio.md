@@ -4,15 +4,15 @@ pi-webrtc can send audio from a microphone on the device, and play audio from th
 
 ## Turn audio on
 
-Audio is on when you do not pass `--no-audio`. pi-webrtc uses PulseAudio by default:
+Audio is on when you do not pass `--no-audio`. pi-webrtc uses PulseAudio if it runs, or ALSA if not:
 
 ```bash
 ./pi-webrtc --camera=libcamera:0 --uid=my-pi --use-whep ...
 ```
 
-On a system without PulseAudio, add `--force-alsa`. Then make sure that the ALSA `default` device is your speaker.
+With ALSA, the `default` device must be your microphone and speaker. To use ALSA even when PulseAudio runs, add `--force-alsa`.
 
-To run pi-webrtc as a service with audio, also run PulseAudio as a system service. See [Run as a service](../deployment/run-as-service.md#1-run-pulseaudio-as-a-system-service).
+As a service, pi-webrtc can use PulseAudio only when PulseAudio runs as a system service. See [Run as a service](../deployment/run-as-service.md#1-run-pulseaudio-as-a-system-service).
 
 ## What works where
 
