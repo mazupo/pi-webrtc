@@ -54,7 +54,7 @@ One capturer runs per camera, chosen by the `--camera` backend prefix — `Libca
 `LibargusCapturer`, or `V4l2Capturer` — or by an `rtsp://` URL, which gets an `RtspCapturer`.
 The RTSP capturer reads the stream with libavformat and decodes it with the hardware decoder
 when `--hw-accel` finds one, or with libavcodec. Audio comes from `PaCapturer` (PulseAudio) or
-`AlsaCapturer` (`--force-alsa`).
+`AlsaCapturer` (no PulseAudio, or `--force-alsa`).
 
 When `--sub-width` and `--sub-height` are set, the camera produces a second, smaller stream
 alongside the main one. `LibcameraCapturer` and `LibargusCapturer` can produce one. `--webrtc-source` and `--record-source` then decide which consumer gets

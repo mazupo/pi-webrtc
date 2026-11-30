@@ -4,7 +4,7 @@ Start pi-webrtc when the device boots, and restart it if it stops. This page use
 
 ## 1. Run PulseAudio as a system service
 
-Skip this step if you use `--no-audio`. A service has no user session, so PulseAudio must run for the whole system ([reference](https://www.freedesktop.org/wiki/Software/PulseAudio/Documentation/User/SystemWide/)).
+Skip this step to use ALSA, or if you use `--no-audio`. A service has no user session, so PulseAudio must run for the whole system ([reference](https://www.freedesktop.org/wiki/Software/PulseAudio/Documentation/User/SystemWide/)).
 
 1. Install it:
 

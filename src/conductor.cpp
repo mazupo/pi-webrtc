@@ -74,8 +74,8 @@ void Conductor::InitializeTracks() {
             if (args.no_audio) {
                 INFO_PRINT("Audio capture is disabled.");
                 return nullptr;
-            } else if (args.force_alsa) {
-                INFO_PRINT("Force use Alsa capturer.");
+            } else if (use_alsa_audio_capture_) {
+                INFO_PRINT("Use ALSA capturer.");
                 return AlsaCapturer::Create(args.audio);
             } else {
                 INFO_PRINT("Use PulseAudio capturer.");
@@ -513,7 +513,8 @@ void Conductor::InitializePeerConnectionFactory() {
     webrtc::Environment env = webrtc::CreateEnvironment();
 
     worker_thread_->BlockingCall([&]() {
-        use_alsa_audio_capture_ = !args.no_audio && args.force_alsa;
+        use_alsa_audio_capture_ =
+            !args.no_audio && (args.force_alsa || !PaCapturer::ServerRunning(args.audio));
 
         if (args.no_audio) {
             INFO_PRINT("Audio mode: dummy (no-audio)");
