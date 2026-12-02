@@ -1,6 +1,6 @@
 # Multiple Cameras
 
-Stream several cameras from one device. Run one pi-webrtc process per camera, or use the sponsor build to run all of them in one process.
+Stream several cameras from one device. Run one pi-webrtc process per camera, or use pi-webrtc Pro to run all of them in one process.
 
 ## One process per camera
 
@@ -15,9 +15,9 @@ Every option works per process. With `--enable-ipc`, also give each process its 
 
 ## One process for all cameras
 
-<sup>[\*](../sponsors.md#sponsor-benefits)</sup> Sponsor build.
+<sup>[\*](../pro.md#pro-features)</sup> pi-webrtc Pro.
 
-The sponsor build adds a `cameras:` list to the [config file](../reference/configuration.md#config-file). All cameras then run in one process, with one `uid` and one WHEP port. Each camera takes the global settings, and can change them, including its own main and sub-stream and its recording.
+pi-webrtc Pro adds a `cameras:` list to the [config file](../reference/configuration.md#config-file). All cameras then run in one process, with one `uid` and one WHEP port. Each camera takes the global settings, and can change them, including its own main and sub-stream and its recording.
 
 ```yaml
 uid: home-jetson-orin

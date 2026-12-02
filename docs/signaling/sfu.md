@@ -48,7 +48,7 @@ The SFU forwards the stream as it is, so every viewer gets the same quality. Set
 - `--livekit-key`: the LiveKit API key.
 - `--livekit-room`: the room to publish to.
 - `--uid`: the name of the device in the room.
-- [`--livekit-secret`](../sponsors.md#sponsor-benefits) (sponsor build): creates the LiveKit access token on the device, so you do not need a token server.
+- [`--livekit-secret`](../pro.md#pro-features) (pi-webrtc Pro): creates the LiveKit access token on the device, so you do not need a token server.
 
 Anyone who joins the same room can watch the stream. With `--enable-ipc`, DataChannel messages also go to everyone in the room.
 

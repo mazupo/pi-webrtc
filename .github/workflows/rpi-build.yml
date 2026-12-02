@@ -136,7 +136,7 @@ jobs:
         run: |
           SUFFIX=$([ "${{ matrix.build_type }}" == "Release" ] && echo "" || echo "_debug")
           FILENAME="pi-webrtc_${{ needs.prepare-env.outputs.raspios_version }}${SUFFIX}.tar.gz"
-          # Sponsor packages carry the EULA; open-source packages carry Apache-2.0.
+          # Pro packages carry the EULA; open-source packages carry Apache-2.0.
           LICENSE_FILE=$([ "${{ github.repository }}" == "mazupo/pi-webrtc-pro" ] && echo "EULA" || echo "LICENSE")
           # The package NOTICE is ours followed by libwebrtc-builder's for the bundled libwebrtc.a.
           docker run --rm rpi-docker-env cat /usr/local/share/doc/libwebrtc/NOTICE > NOTICE.libwebrtc

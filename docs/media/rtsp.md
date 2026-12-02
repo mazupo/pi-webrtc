@@ -218,7 +218,7 @@ If you start pi-webrtc before the `**PERF:` lines, it logs `Could not open rtsp:
 The samples whose names start with `source30` or `source4` read video files from `samples/streams`. To use them, copy that folder to `~/deepstream` too.
 
 > [!TIP]
-> On a Jetson, the [sponsor build](../sponsors.md#sponsor-benefits) runs detection and tracking inside pi-webrtc. Then the video is encoded only once.
+> On a Jetson, [pi-webrtc Pro](../pro.md#pro-features) runs detection and tracking inside pi-webrtc. Then the video is encoded only once.
 
 ## Log messages
 
