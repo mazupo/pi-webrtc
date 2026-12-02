@@ -39,6 +39,5 @@ The client chooses the channel for each message. [client-sdk-js](https://github.
 3. In the browser, use `onMessage()` to receive messages, and `sendText()` or `sendData()` to send them.
 
 - Code example: [Send and receive IPC messages](https://mazupo.com/docs/client-sdk-js/guides/ipc-messages)
-- Web app: [app.mazupo.com/interaction](https://app.mazupo.com/interaction)
 
 The Unix socket is `/tmp/pi-webrtc-ipc.sock` by default. Change it with `--socket-path`.

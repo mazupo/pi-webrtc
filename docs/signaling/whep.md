@@ -16,7 +16,7 @@ The stream URL is `http://<device-ip>:8080`. The default port is `8080`.
 
 | Player | How to use it |
 |---|---|
-| [app.mazupo.com/whep](http://app.mazupo.com/whep) | Enter the stream URL as the **WHEP URL**, and connect. |
+| [Mazupo Cloud](https://cloud.mazupo.com) | Sign in for free, open **WHEP**, enter the stream URL, and select **Play**. |
 | [Eyevinn webrtc-player](https://github.com/Eyevinn/webrtc-player) | Open the [demo player](https://tzuhuantai.github.io/webrtc-player/demo/). Keep the adapter on **WHEP**, and play the stream URL. |
 | [Home Assistant](../integrations/home-assistant.md) | Add a WebRTC Camera card with the stream URL. |
 
@@ -25,7 +25,7 @@ The stream URL is `http://<device-ip>:8080`. The default port is `8080`.
 pi-webrtc serves WHEP over plain HTTP. A player page loaded over `https://` then makes a "mixed content" request:
 
 - Chrome allows it for private addresses, such as `192.168.x.x`, after you click **Allow** on its local network prompt.
-- Other browsers may block it. Then open the player over `http://`, for example `http://app.mazupo.com/whep`.
+- Other browsers may block it. Then use Chrome.
 
 ## Limits
 

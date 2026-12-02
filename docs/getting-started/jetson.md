@@ -72,10 +72,10 @@ pi-webrtc now waits for viewers on port `8080`. Leave it running.
 ## 5. Watch in your browser
 
 1. Find the IP address of the Jetson: `hostname -I`.
-2. On a computer in the same network, open [http://app.mazupo.com/whep](http://app.mazupo.com/whep).
-3. Enter `http://<jetson-ip>:8080` as the **WHEP URL**, and connect.
+2. On a computer in the same network, sign in to [Mazupo Cloud](https://cloud.mazupo.com) for free, and open **WHEP**.
+3. Enter `http://<jetson-ip>:8080` as the **WHEP URL**, and select **Play**.
 
-Open the player with `http://`, not `https://`. The Jetson answers over plain HTTP, and browsers block that from an `https://` page. If the browser asks to access devices on your local network, click **Allow**.
+Use Chrome. If it asks to access devices on your local network, select **Allow**.
 
 ## 6. Make the video sharper
 

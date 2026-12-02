@@ -52,7 +52,7 @@ tar -xzf pi-webrtc_raspios-trixie-arm64.tar.gz
 ./pi-webrtc --camera=libcamera:0 --uid=my-pi --no-audio --use-whep
 ```
 
-Open [app.mazupo.com/whep](http://app.mazupo.com/whep), enter `http://<your-pi-ip>:8080` as the **WHEP URL**, and connect.
+Sign in to [Mazupo Cloud](https://cloud.mazupo.com) for free, open **WHEP**, enter `http://<your-pi-ip>:8080`, and select **Play**.
 
 Step-by-step guides: [Raspberry Pi](./docs/getting-started/raspberry-pi.md) · [NVIDIA Jetson](./docs/getting-started/jetson.md) · [Watch from anywhere with MQTT](./docs/signaling/mqtt.md)
 

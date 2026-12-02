@@ -67,7 +67,7 @@ The first terminal should print `test/hello hi`.
 
 ## 5. Add TLS for browsers
 
-The [web app](https://app.mazupo.com) uses HTTPS, so the browser can only use a secure WebSocket (`wss://`). Put the broker behind a reverse proxy that has a TLS certificate. For example, with nginx:
+A page served over HTTPS can only use a secure WebSocket (`wss://`). Put the broker behind a reverse proxy that has a TLS certificate. For example, with nginx:
 
 ```nginx
 location /mqtt {

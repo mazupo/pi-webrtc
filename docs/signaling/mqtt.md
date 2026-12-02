@@ -44,15 +44,14 @@ The device is ready when the log shows `MQTT connected to broker` and then `MQTT
 
 ## 3. Connect from the browser
 
-Open the [web app](https://app.mazupo.com) and fill in:
+Connect with `MqttCamera` from the JS SDK. See [Get started on the web](https://mazupo.com/docs/client-sdk-js/getting-started/web).
 
-| Field | Value |
+| Option | Value |
 |---|---|
-| Host | The broker host, the same as `--mqtt-host` |
-| Path | `/mqtt` |
-| Port | The broker's **WebSocket** port (`8084` on EMQX Serverless), not `8883` |
-| Username / Password | The same broker login |
-| uid | Exactly the value of `--uid` |
+| `host` | The broker host, the same as `--mqtt-host` |
+| `port` | The broker's **WebSocket** port (`8084` on EMQX Serverless), not `8883` |
+| `username` / `password` | The same broker login |
+| `deviceId` | Exactly the value of `--uid` |
 
 Several browsers can connect to one device at the same time.
 
