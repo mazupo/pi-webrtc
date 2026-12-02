@@ -6,7 +6,7 @@ Before video can flow, the browser and the device must exchange connection detai
 |---|---|---|
 | [WHEP](whep.md) | Nothing extra. The device serves it. | Watching on the same network, with a standard player |
 | [MQTT](mqtt.md) | An MQTT broker | Watching from anywhere, peer-to-peer, with device control |
-| [SFU](sfu.md) | A LiveKit server, or Cloudflare Realtime | Many viewers at the same time |
+| [SFU](sfu.md) | Mazupo Cloud (Cloudflare Realtime), or a LiveKit server | Many viewers at the same time |
 
 If none of them is on, pi-webrtc exits, because nobody could reach it. Every option is listed in [Configuration](../reference/configuration.md#signaling).
 
