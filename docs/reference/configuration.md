@@ -176,7 +176,7 @@ At least one signaling transport must be enabled or the process exits. See
 | `--livekit-url` | | SFU server URL, e.g. `ws://127.0.0.1:7880` or `wss://your-sfu-host.example.com`. The scheme selects TLS; the port defaults to `443` for `wss` and `80` otherwise. **Required** with `--use-livekit`. |
 | `--livekit-room` | | Room name to join. **Required** with `--use-livekit`. |
 | `--livekit-key` | | API key used to authenticate with the SFU server. |
-| `--livekit-secret` <sup>[\*](../sponsors.md#sponsor-benefits)</sup> | | LiveKit API secret paired with `--livekit-key`. Signs access tokens on-device, which is what lets the sponsor build connect to a LiveKit deployment of your own. **Required** with `--use-livekit`. |
+| `--livekit-secret` <sup>[\*](../pro.md#pro-features)</sup> | | LiveKit API secret paired with `--livekit-key`. Signs access tokens on-device, which is what lets pi-webrtc Pro connect to a LiveKit deployment of your own. **Required** with `--use-livekit`. |
 
 ### Cloudflare Realtime SFU
 
@@ -193,14 +193,14 @@ for a worked example.
 
 ## Object Detection and Tracking
 
-Available in the [sponsor build](../sponsors.md#sponsor-benefits) on NVIDIA Jetson.
+Available in [pi-webrtc Pro](../pro.md#pro-features) on NVIDIA Jetson.
 
 | Option | Default | Description |
 |---|---|---|
-| `--detector-model` <sup>[\*](../sponsors.md#sponsor-benefits)</sup> | | TensorRT engine file for YOLO detection. Empty disables the detector. |
-| `--detector-labels` <sup>[\*](../sponsors.md#sponsor-benefits)</sup> | | Class-name file, one per line. Defaults to the COCO 80 classes. |
-| `--detector-confidence` <sup>[\*](../sponsors.md#sponsor-benefits)</sup> | `0.5` | Minimum detection confidence, `0.0` to `1.0`. |
-| `--tracker-config` <sup>[\*](../sponsors.md#sponsor-benefits)</sup> | | NvMOT YAML config selecting the tracker, e.g. NvDCF or DeepSORT. |
+| `--detector-model` <sup>[\*](../pro.md#pro-features)</sup> | | TensorRT engine file for YOLO detection. Empty disables the detector. |
+| `--detector-labels` <sup>[\*](../pro.md#pro-features)</sup> | | Class-name file, one per line. Defaults to the COCO 80 classes. |
+| `--detector-confidence` <sup>[\*](../pro.md#pro-features)</sup> | `0.5` | Minimum detection confidence, `0.0` to `1.0`. |
+| `--tracker-config` <sup>[\*](../pro.md#pro-features)</sup> | | NvMOT YAML config selecting the tracker, e.g. NvDCF or DeepSORT. |
 
 ## Config File
 
@@ -252,16 +252,16 @@ Things worth knowing:
   comments-as-keys or settings for a newer version without breaking an older binary.
 - **Only plain values and lists of plain values are read.** A list, like `cloudflare-room:`, works
   like giving the option once per item. Nested mappings are skipped, with the single exception of
-  the sponsor build's `cameras:` list (see [Multiple cameras](../deployment/multi-camera.md)).
+  pi-webrtc Pro's `cameras:` list (see [Multiple cameras](../deployment/multi-camera.md)).
 
 ## Multi-camera
 
-Run one process per camera, or, with the sponsor build, all cameras in one process with a
+Run one process per camera, or, with pi-webrtc Pro, all cameras in one process with a
 `cameras:` list. See [Multiple cameras](../deployment/multi-camera.md).
 
 ---
 
-# Sponsor Build
+# pi-webrtc Pro
 
-Options marked <sup>[\*](../sponsors.md#sponsor-benefits)</sup> above are part of the sponsor
-build. See [Sponsors](../sponsors.md) for what is included.
+Options marked <sup>[\*](../pro.md#pro-features)</sup> above are part of pi-webrtc Pro. See
+[pi-webrtc Pro](../pro.md) for what is included.

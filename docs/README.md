@@ -22,7 +22,7 @@ pi-webrtc streams a camera from a Raspberry Pi or an NVIDIA Jetson to a browser 
 - [Deployment](deployment/README.md): start on boot, run several cameras, and tune performance.
 - [Reference](reference/README.md): every option and the DataChannel protocol.
 - [Development](development/README.md): build from source and learn how the code works.
-- [Sponsors](sponsors.md): sponsor builds and their extra features.
+- [pi-webrtc Pro](pro.md): more features, with every paid plan of Mazupo Cloud.
 
 ## For AI tools
 

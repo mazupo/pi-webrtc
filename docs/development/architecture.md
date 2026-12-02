@@ -2,7 +2,7 @@
 
 `pi-webrtc` is one process that pulls frames from a camera once and fans them out to three
 consumers: the WebRTC encoder, the recorder, and — in the
-[sponsor build](../sponsors.md#sponsor-benefits) — the detector. Everything else is arranged
+[pi-webrtc Pro](../pro.md#pro-features) — the detector. Everything else is arranged
 around avoiding a second copy of that frame.
 
 ```mermaid

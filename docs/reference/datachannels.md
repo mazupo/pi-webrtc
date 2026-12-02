@@ -38,7 +38,7 @@ The messages are Protocol Buffers, defined in [packet.proto](https://github.com/
 | `stop_recording` | Stops on-demand recording | `recording`, with `is_recording: false` and the file path |
 | `query_file` | Lists recordings | The file list, on `stream` |
 | `transfer_file` | Downloads a file | The file, on `stream` |
-| `toggle_tracking` | Turns the tracking overlay on or off. Jetson [sponsor build](../sponsors.md#sponsor-benefits) only. | `toggle_tracking` |
+| `toggle_tracking` | Turns the tracking overlay on or off. Jetson [pi-webrtc Pro](../pro.md#pro-features) only. | `toggle_tracking` |
 | `disconnect` | Tells the device that the client is leaving | None |
 
 Every request has a `request_id`. The device puts the same id on its answer, so the client knows which request it answers.

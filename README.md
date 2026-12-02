@@ -71,9 +71,9 @@ USB cameras (V4L2) and [RTSP streams](./docs/media/rtsp.md) work on both platfor
 
 📚 **[Full documentation](https://mazupo.com/docs)**, also readable in [docs/](./docs/README.md).
 
-## Support the project
+## pi-webrtc Pro
 
-Sponsors help fund continued development and receive access to additional releases, features, and documentation. See [Sponsors](./docs/sponsors.md).
+pi-webrtc Pro adds object detection and tracking on Jetson, all cameras in one process, and LiveKit without a token server. It comes with every paid plan of [Mazupo Cloud](https://cloud.mazupo.com). See [pi-webrtc Pro](./docs/pro.md).
 
 ## License
 
