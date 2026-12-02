@@ -29,7 +29,7 @@ Install the libraries that pi-webrtc needs:
 
 ```bash
 sudo apt update
-sudo apt install libmosquitto1 pulseaudio libyaml-cpp0.7 libboost-program-options1.74.0
+sudo apt install libmosquitto1 libpulse0 libyaml-cpp0.7 libboost-program-options1.74.0
 ```
 
 JetPack already includes NVIDIA's FFmpeg libraries. Do not install Ubuntu's `libavformat58`, because it conflicts with them.
