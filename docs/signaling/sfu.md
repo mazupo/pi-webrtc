@@ -126,8 +126,7 @@ Viewers in the room can talk. The device plays their voices only with `--enable-
 
 ### 2. Join the room
 
-- Code example: [Play through the LiveKit SFU](https://mazupo.com/docs/client-sdk-js/guides/livekit)
-- Web app: [app.mazupo.com/room](https://app.mazupo.com/room)
+See [Play through the LiveKit SFU](https://mazupo.com/docs/client-sdk-js/guides/livekit).
 
 ## Keep device control with MQTT
 

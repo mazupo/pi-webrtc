@@ -23,7 +23,6 @@ The [gamepad_socket.py](../../examples/gamepad_socket.py) example prints every g
     ```
 
 - Code example: [Drive a device with a gamepad](https://mazupo.com/docs/client-sdk-js/guides/gamepad). The sender reads the browser's [Gamepad API](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API).
-- Web app: [app.mazupo.com/gamepad](https://app.mazupo.com/gamepad)
 
 The socket is `/tmp/pi-webrtc-gamepad.sock` by default. Change it with `--gamepad-socket-path`.
 

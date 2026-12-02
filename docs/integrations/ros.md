@@ -74,7 +74,7 @@ pi-webrtc sends the browser's gamepad state to a Unix socket on the device. The 
     python3 examples/ros2_gamepad_teleop.py --max-linear 0.5 --max-angular 1.0
     ```
 
-3. Open [app.mazupo.com/gamepad](https://app.mazupo.com/gamepad), connect to the robot, and plug a gamepad into your computer.
+3. Plug a gamepad into your computer, and send it from the browser with the [gamepad example](https://mazupo.com/docs/client-sdk-js/guides/gamepad).
 
 4. Hold the right bumper (`rb`) and move the left stick. Push it up to drive forward, and left or right to turn.
 
