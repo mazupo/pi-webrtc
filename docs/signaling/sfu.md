@@ -8,16 +8,86 @@ With MQTT or WHEP, each viewer connects to the device directly. More viewers mea
 
 pi-webrtc supports two SFUs:
 
+- [Cloudflare Realtime](#cloudflare-realtime): rooms on [Mazupo Cloud](https://cloud.mazupo.com). Start with the Free plan.
 - [LiveKit](#livekit): host it yourself, or use LiveKit Cloud.
-- [Cloudflare Realtime](#cloudflare-realtime): rooms hosted by the maintainer on Cloudflare.
-
-Both have a free test server below.
 
 ![SFU cloud service](https://github.com/user-attachments/assets/e41bcd7b-7c84-4837-88c2-820b20c094d4)
 
 ## Video quality
 
 The SFU forwards the stream as it is, so every viewer gets the same quality. Set the highest bitrate on the device with [`--max-bitrate`](../reference/configuration.md#webrtc). When the upload is slow, pi-webrtc lowers the resolution and keeps the frame rate.
+
+## Cloudflare Realtime
+
+[Mazupo Cloud](https://cloud.mazupo.com) runs the rooms on Cloudflare. Each device has its own key. You watch, share and manage the rooms in the browser.
+
+The device streams only while someone watches:
+
+- It connects and waits.
+- When a viewer joins one of its rooms, it starts streaming. The first picture takes 2 to 3 seconds.
+- About 30 seconds after the last viewer leaves, it stops.
+
+The camera stays on, so recording is not affected.
+
+From the camera to the viewer's screen takes about 80 ms. See [Latency](../deployment/latency.md).
+
+### 1. Add the device
+
+1. Sign in to [Mazupo Cloud](https://cloud.mazupo.com).
+2. On **Devices**, select **Add device**. Name the device, and pick its board and camera.
+3. Save the config.yml in pi-webrtc's folder on the device. Its key is shown only once.
+4. Run:
+
+    ```bash
+    ./pi-webrtc --config=config.yml
+    ```
+
+These lines of the config.yml connect the device:
+
+```yaml
+uid: my-pi
+use-cloudflare: true
+api-url: https://api.mazupo.com/sfu
+api-key: mzd_...
+cloudflare-room: [my-pi]
+```
+
+- `uid`: the device ID. Each device needs its own.
+- `api-key`: the device's key. Keep it private. If it leaks, rotate it on **Devices**.
+- `cloudflare-room`: the rooms the device joins, up to 4.
+
+### 2. Watch
+
+- On **Rooms**, select **Open** next to a room.
+- To show a room to someone without an account, select **Share** and turn on its link.
+- For your own page, create a viewer key on **Connect**, and use the [JS SDK](https://mazupo.com/docs/client-sdk-js/guides/cloudflare).
+
+### Rooms
+
+A viewer joins one room and sees every device in it. To let someone watch only one device, give that device a room of its own:
+
+```yaml
+cloudflare-room: [front-yard, cam-1-only]
+```
+
+You can also add a room on **Rooms**, with **Add room**, and pick its devices there. A device joins the rooms in its config.yml first.
+
+### IPC messages
+
+Add [`--enable-ipc`](../reference/configuration.md#ipc) to send messages between the browser and a program on the device. See [IPC messages](../integrations/ipc.md).
+
+- Messages from the device go to every viewer that turned on IPC.
+- Only the viewer that controls the device can send to it. Other viewers wait in line.
+- When a viewer takes control, the log says `Cloudflare viewer <room>/<viewer> controls this device`. The program on the Unix socket is not told.
+
+### Viewers' voices
+
+Viewers in a room can talk to each other, and the device plays their voices on its speaker:
+
+- Viewers join muted. The device plays only the viewers who unmute.
+- A device in several rooms plays the viewers of every room.
+- With `--no-audio`, the device plays nothing.
+- Keep the speaker away from the microphone. Otherwise the viewers hear themselves.
 
 ## LiveKit
 
@@ -28,7 +98,7 @@ The SFU forwards the stream as it is, so every viewer gets the same quality. Set
 | `wss://api.mazupo.com` | `APIWnQTs4tmUZvA` |
 
 > [!WARNING]
-> This is a shared test server. All users together get 100 connections, 5,000 minutes and 50 GB of transfer per month. For your own environment, run your own LiveKit server, or use the rooms that come with a [Mazupo Cloud plan](https://mazupo.com/pricing).
+> This shared test server will be turned off. For your own rooms, run your own LiveKit server, or use [Mazupo Cloud](#cloudflare-realtime).
 
 ### 1. Run on the device
 
@@ -58,103 +128,6 @@ Viewers in the room can talk. The device plays their voices only with `--enable-
 
 - Code example: [Play through the LiveKit SFU](https://mazupo.com/docs/client-sdk-js/guides/livekit)
 - Web app: [app.mazupo.com/room](https://app.mazupo.com/room)
-
-## Cloudflare Realtime
-
-The device connects to a worker that the maintainer hosts on Cloudflare. The worker holds the Cloudflare credentials. The device only needs the worker's device public key. Rooms of your own come with a [Mazupo Cloud plan](https://mazupo.com/pricing). Try the free test server below first.
-
-The device streams only while someone watches:
-
-- The device connects to the worker and waits. It does not stream.
-- When a viewer joins one of the device's rooms, the device starts streaming. The first picture usually takes 2 to 3 seconds.
-- About 30 seconds after the last viewer leaves, the device stops streaming.
-
-The camera stays on the whole time, so recording is not affected.
-
-From the camera to the viewer's screen takes about 80 ms. See [Latency](../deployment/latency.md).
-
-### Free test server
-
-| URL | Device public key | Viewer public key |
-| --- | --- | --- |
-| `https://api.mazupo.com/sfu` | `1L4-mUUztDWhzF_ORhPHb4xpQK2Y9bEgeif0pYn7PXI` | `-706d13ForZLHmv6FwARf9ZgEEfO78AattyxWhNoHFo` |
-
-> [!WARNING]
-> This is a shared test environment. All users share the free Cloudflare quota. Anyone who knows a room name can watch that room, so use room names and a `--uid` that are hard to guess. For rooms of your own, see the [Mazupo Cloud plans](https://mazupo.com/pricing), or run your own [LiveKit](#livekit) server.
-
-### 1. Run on the device
-
-```bash
-./pi-webrtc --camera=libcamera:0 \
-    --fps=30 \
-    --width=1920 \
-    --height=1080 \
-    --uid=your-device-name \
-    --use-cloudflare \
-    --api-url=https://api.mazupo.com/sfu \
-    --api-key=1L4-mUUztDWhzF_ORhPHb4xpQK2Y9bEgeif0pYn7PXI \
-    --cloudflare-room=your-room
-```
-
-- `--api-url`: the worker's API URL. It ends with `/sfu`.
-- `--api-key`: the worker's device public key.
-- `--uid`: the device ID. Use letters, digits, `.`, `_` and `-`. Every device needs its own ID. A second device with the same `--uid` cannot connect: it logs an error and tries again every 30 seconds.
-- `--cloudflare-room`: a room the device joins. Viewers watch a room.
-
-### Rooms
-
-A viewer joins one room and sees every device in it. A device can join up to 4 rooms. Give `--cloudflare-room` once for each room:
-
-```bash
-    --cloudflare-room=front-yard \
-    --cloudflare-room=cam-1-only
-```
-
-To let someone watch only one device, give that device a room of its own, like `cam-1-only` above.
-
-In a [YAML config file](../reference/configuration.md#config-file), write the rooms as a list:
-
-```yaml
-use-cloudflare: true
-cloudflare-room: [front-yard, cam-1-only]
-```
-
-### Log messages
-
-| Message | Meaning |
-| --- | --- |
-| `Connected to the Cloudflare worker as ... (state sleeping, ...)` | The device is connected and waits for viewers. |
-| `Someone is watching` | A viewer joined. The device starts streaming. |
-| `Publishing to Cloudflare` | The stream reaches Cloudflare. Viewers can play it. |
-| `Nobody is watching. Stopping the Cloudflare stream` | The last viewer left. The device stops streaming. |
-| `Playing the voices of 2 viewer(s)` | A viewer started or stopped a microphone. The device now gets this many voices. |
-| `Another connection to the Cloudflare worker uses --uid=...` | Two devices use the same `--uid`. Change one of them. Right after a power cut, it can be this device's last run: wait a minute. |
-| `no access token from ... 401 key_invalid` | `--api-key` is not the worker's device public key. |
-
-When the connection to the worker drops, the device connects again. The stream keeps going while it reconnects.
-
-### IPC messages
-
-Add [`--enable-ipc`](../reference/configuration.md#ipc) to send messages between the browser and a program on the device. See [IPC messages](../integrations/ipc.md).
-
-- Messages from the device go to every viewer that turned on IPC.
-- Only the viewer that controls the device can send to it. Other viewers wait in line.
-- When a viewer takes control, the log says `Cloudflare viewer <room>/<viewer> controls this device`. The program on the Unix socket is not told.
-
-### Viewers' voices
-
-Viewers in a room can talk to each other, and the device plays their voices on its speaker:
-
-- Viewers join muted. The device plays only the viewers who unmute.
-- A device in several rooms plays the viewers of every room.
-- With `--no-audio`, the device plays nothing, and the worker sends it no voices.
-- Keep the speaker away from the microphone. Otherwise the viewers hear themselves.
-
-### 2. Watch the stream
-
-- Web app: open [app.mazupo.com/cloudflare](https://app.mazupo.com/cloudflare). Enter the viewer public key and the room.
-- Code example: [Pull from the Cloudflare Realtime SFU](https://mazupo.com/docs/client-sdk-js/guides/cloudflare)
-- The worker's own viewer page: [api.mazupo.com/sfu/](https://api.mazupo.com/sfu/). Enter the viewer public key and the room.
 
 ## Keep device control with MQTT
 

@@ -180,8 +180,8 @@ At least one signaling transport must be enabled or the process exits. See
 
 ### Cloudflare Realtime SFU
 
-The device connects to a worker that the maintainer hosts on Cloudflare, and streams only
-while someone watches one of its rooms. See [SFU](../signaling/sfu.md#cloudflare-realtime)
+The device connects to the worker of Mazupo Cloud on Cloudflare, and streams only while
+someone watches one of its rooms. See [SFU](../signaling/sfu.md#cloudflare-realtime)
 for a worked example.
 
 | Option | Default | Description |
@@ -189,7 +189,7 @@ for a worked example.
 | `--use-cloudflare` | `false` | Publish to a Cloudflare Realtime SFU through the worker at `--api-url`. `--uid` is the device ID on the worker: 1 to 64 letters, digits, `.`, `_` or `-`. |
 | `--cloudflare-room` | | A room the device joins. Viewers watch a room. Give it once per room, up to 4 rooms. Same characters as `--uid`. In a YAML file, use a list. **Required** with `--use-cloudflare`. |
 | `--api-url` | | The worker's API URL, e.g. `https://api.mazupo.com/sfu`. Before each connection, the device gets an access token from `POST <api-url>/token`. **Required** with `--use-cloudflare`. |
-| `--api-key` | | The worker's device public key. **Required** with `--api-url`. |
+| `--api-key` | | The device's key from Mazupo Cloud. **Required** with `--api-url`. |
 
 ## Object Detection and Tracking
 
