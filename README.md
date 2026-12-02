@@ -44,7 +44,7 @@ On a **Raspberry Pi** with Raspberry Pi OS Trixie (64-bit) and a CSI camera:
 
 ```bash
 sudo apt update
-sudo apt install libmosquitto1 pulseaudio libavformat61 libyaml-cpp0.8
+sudo apt install libmosquitto1 libpulse0 libyaml-cpp0.8 libavformat61
 
 wget https://github.com/mazupo/pi-webrtc/releases/latest/download/pi-webrtc_raspios-trixie-arm64.tar.gz
 tar -xzf pi-webrtc_raspios-trixie-arm64.tar.gz

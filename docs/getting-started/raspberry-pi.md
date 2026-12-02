@@ -39,7 +39,7 @@ Install the libraries that pi-webrtc needs:
 
 ```bash
 sudo apt update
-sudo apt install libmosquitto1 pulseaudio libavformat61 libyaml-cpp0.8
+sudo apt install libmosquitto1 libpulse0 libyaml-cpp0.8 libavformat61
 ```
 
 Download the latest release and unpack it:
