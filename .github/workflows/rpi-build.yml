@@ -1,13 +1,12 @@
 name: Build for Raspberry Pi
 
 on:
-  push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
+  # release.yml runs it for a tag, and publishes its packages.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   LIBWEBRTC_VERSION: "7727"
@@ -147,24 +146,10 @@ jobs:
           tar -C pkg -czvf "$FILENAME" pi-webrtc "$LICENSE_FILE" NOTICE
           echo "filename=$FILENAME" >> $GITHUB_OUTPUT
 
+      # Kept a week, so a release that failed can be run again.
       - name: Upload build artifact
-        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.zip-binary.outputs.filename }}
           path: ${{ steps.zip-binary.outputs.filename }}
-          retention-days: 1
-
-      - name: Upload to GitHub
-        if: github.event_name == 'push' && github.repository != 'mazupo/pi-webrtc-pro'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: ${{ steps.zip-binary.outputs.filename }}
-
-      - name: Upload to sponsor repo Release
-        if: github.event_name == 'push' && github.repository == 'mazupo/pi-webrtc-pro'
-        uses: softprops/action-gh-release@v2
-        with:
-          repository: mazupo/sponsor
-          token: ${{ secrets.SPONSOR_RELEASE_TOKEN }}
-          files: ${{ steps.zip-binary.outputs.filename }}
+          retention-days: 7

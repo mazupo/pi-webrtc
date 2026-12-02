@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  rpi:
+    uses: ./.github/workflows/rpi-build.yml
+
+  jetson:
+    uses: ./.github/workflows/jetson-build.yml
+
+  # The release is made with every package at once, so "latest" never points at one without its files.
+  publish:
+    needs: [rpi, jetson]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      # Pro packages go to the sponsor repo.
+      REPO: ${{ github.repository == 'mazupo/pi-webrtc-pro' && 'mazupo/sponsor' || github.repository }}
+      GH_TOKEN: ${{ github.repository == 'mazupo/pi-webrtc-pro' && secrets.SPONSOR_RELEASE_TOKEN || github.token }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # git log needs history and tags
+
+      - name: Write release notes
+        run: |
+          prev=$(git describe --tags --abbrev=0 HEAD^)
+          if [ "${{ github.repository }}" == "mazupo/pi-webrtc-pro" ]; then
+            # Its readers can't open the pro repo, so no hashes or compare link
+            git log --no-merges --format='- %s' "$prev..HEAD" > notes.md
+          else
+            {
+              git log --no-merges --format='- %s (%h)' "$prev..HEAD"
+              echo
+              echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/$prev...$TAG"
+            } > notes.md
+          fi
+
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pi-webrtc_*
+          merge-multiple: true
+          path: packages
+
+      # Two boards, each with a release and a debug package.
+      - name: Check packages
+        run: |
+          ls -l packages
+          [ "$(ls packages/*.tar.gz | wc -l)" -eq 4 ]
+
+      - name: Publish release
+        run: |
+          # A run tried again finds the release it made before.
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            gh release upload "$TAG" packages/*.tar.gz --repo "$REPO" --clobber
+            gh release edit "$TAG" --repo "$REPO" --notes-file notes.md --draft=false
+          else
+            gh release create "$TAG" packages/*.tar.gz --repo "$REPO" --title "$TAG" --notes-file notes.md
+          fi
