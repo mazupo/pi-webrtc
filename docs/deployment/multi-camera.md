@@ -55,6 +55,8 @@ Each camera can turn WebRTC and recording on or off:
 | `webrtc` | `true` | Stream this camera over WebRTC. |
 | `record` | `true` | Record this camera. |
 
+A camera can also change `camera`, `fps`, `width`, `height`, `rotation`, `v4l2-format`, `sub-width`, `sub-height`, `record-source`, `webrtc-source` and the [image controls](../reference/configuration.md#image-controls) except `tuning-file`, such as `autofocus-mode` and `lens-position`. The other options are the same for all cameras.
+
 Each camera records into its own folder. In this example, the `front` camera records to `/home/nx/video/front/`, and the `side` camera to `/home/nx/video/side/`.
 
 Each camera with `webrtc: true` has its own WHEP path. In this example, `http://<device-ip>:8080/front` plays the front camera. `http://<device-ip>:8080/side` does not exist, because the `side` camera has `webrtc: false`.
