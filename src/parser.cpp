@@ -164,6 +164,53 @@ inline int ParseEnum(const std::unordered_map<std::string, int> table, const std
     return it->second;
 }
 
+#if defined(USE_LIBCAMERA_CAPTURE)
+// The libcamera options as controls, for the process or for one camera of a list.
+static void ParseCameraControls(AppConfig &args) {
+    args.video.controls.sharpness = std::clamp(args.video.controls.sharpness, 0.0f, 15.99f);
+    args.video.controls.contrast = std::clamp(args.video.controls.contrast, 0.0f, 15.99f);
+    args.video.controls.brightness = std::clamp(args.video.controls.brightness, -1.0f, 1.0f);
+    args.video.controls.saturation = std::clamp(args.video.controls.saturation, 0.0f, 15.99f);
+    args.video.controls.ev = std::clamp(args.video.controls.ev, -10.0f, 10.0f);
+    TimeVal<std::chrono::microseconds> shutter;
+    shutter.set(args.shutter_);
+    args.video.controls.shutter_us = shutter.get<std::chrono::microseconds>();
+    args.video.controls.ae_metering_mode = ParseEnum(ae_metering_table, args.ae_metering);
+    args.video.controls.ae_mode = ParseEnum(exposure_table, args.exposure);
+    args.video.controls.awb_mode = ParseEnum(awb_table, args.awb);
+
+    if (sscanf(args.awbgains.c_str(), "%f,%f", &args.video.controls.awb_gain_r,
+               &args.video.controls.awb_gain_b) != 2) {
+        throw std::runtime_error("Invalid AWB gains");
+    }
+
+    args.video.controls.denoise_mode = ParseEnum(denoise_table, args.denoise);
+
+    args.video.controls.af_mode = ParseEnum(afMode_table, args.autofocus_mode);
+    args.video.controls.af_range_mode = ParseEnum(afRange_table, args.af_range);
+    args.video.controls.af_speed_mode = ParseEnum(afSpeed_table, args.af_speed);
+
+    if (sscanf(args.af_window.c_str(), "%f,%f,%f,%f", &args.video.controls.af_window_x,
+               &args.video.controls.af_window_y, &args.video.controls.af_window_width,
+               &args.video.controls.af_window_height) != 4) {
+        args.video.controls.af_window_x = args.video.controls.af_window_y =
+            args.video.controls.af_window_width = args.video.controls.af_window_height = 0;
+    }
+
+    // From the option alone, as a camera may set it again over the global value.
+    args.video.controls.lens_position.reset();
+    args.video.controls.set_default_lens_position = false;
+    float f = 0.0;
+    if (std::istringstream(args.lens_position_) >> f) {
+        args.video.controls.lens_position = f;
+    } else if (args.lens_position_ == "default") {
+        args.video.controls.set_default_lens_position = true;
+    } else if (!args.lens_position_.empty()) {
+        throw std::runtime_error("Invalid lens position: " + args.lens_position_);
+    }
+}
+#endif
+
 void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
     bpo::options_description opts("Options");
 
@@ -526,48 +573,10 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
     }
 
 #if defined(USE_LIBCAMERA_CAPTURE)
-    args.video.controls.sharpness = std::clamp(args.video.controls.sharpness, 0.0f, 15.99f);
-    args.video.controls.contrast = std::clamp(args.video.controls.contrast, 0.0f, 15.99f);
-    args.video.controls.brightness = std::clamp(args.video.controls.brightness, -1.0f, 1.0f);
-    args.video.controls.saturation = std::clamp(args.video.controls.saturation, 0.0f, 15.99f);
-    args.video.controls.ev = std::clamp(args.video.controls.ev, -10.0f, 10.0f);
-    TimeVal<std::chrono::microseconds> shutter;
-    shutter.set(args.shutter_);
-    args.video.controls.shutter_us = shutter.get<std::chrono::microseconds>();
-    args.video.controls.ae_metering_mode = ParseEnum(ae_metering_table, args.ae_metering);
-    args.video.controls.ae_mode = ParseEnum(exposure_table, args.exposure);
-    args.video.controls.awb_mode = ParseEnum(awb_table, args.awb);
-
-    if (sscanf(args.awbgains.c_str(), "%f,%f", &args.video.controls.awb_gain_r,
-               &args.video.controls.awb_gain_b) != 2) {
-        throw std::runtime_error("Invalid AWB gains");
-    }
-
-    args.video.controls.denoise_mode = ParseEnum(denoise_table, args.denoise);
-
     if (args.tuning_file != "-") {
         setenv("LIBCAMERA_RPI_TUNING_FILE", args.tuning_file.c_str(), 1);
     }
-
-    args.video.controls.af_mode = ParseEnum(afMode_table, args.autofocus_mode);
-    args.video.controls.af_range_mode = ParseEnum(afRange_table, args.af_range);
-    args.video.controls.af_speed_mode = ParseEnum(afSpeed_table, args.af_speed);
-
-    if (sscanf(args.af_window.c_str(), "%f,%f,%f,%f", &args.video.controls.af_window_x,
-               &args.video.controls.af_window_y, &args.video.controls.af_window_width,
-               &args.video.controls.af_window_height) != 4) {
-        args.video.controls.af_window_x = args.video.controls.af_window_y =
-            args.video.controls.af_window_width = args.video.controls.af_window_height = 0;
-    }
-
-    float f = 0.0;
-    if (std::istringstream(args.lens_position_) >> f) {
-        args.video.controls.lens_position = f;
-    } else if (args.lens_position_ == "default") {
-        args.video.controls.set_default_lens_position = true;
-    } else if (!args.lens_position_.empty()) {
-        throw std::runtime_error("Invalid lens position: " + args.lens_position_);
-    }
+    ParseCameraControls(args);
 #endif
 
     if (args.enable_gamepad) {
