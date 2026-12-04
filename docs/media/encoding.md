@@ -87,8 +87,9 @@ on the same frames.
 
 ## Software Encoding
 
-Without `--hw-accel`, `pi-webrtc` advertises `H264`, `VP8`, `VP9`, and `AV1`, and the client's
-SDP picks the winner. If you need a specific codec, make sure the client offers only that one.
+Without `--hw-accel`, `pi-webrtc` advertises `VP8`, `VP9`, `AV1`, and `H264`, in that order, and
+the client's SDP picks the winner. If you need a specific codec, make sure the client offers only
+that one.
 
 ### `h264` camera source
 
