@@ -4,13 +4,14 @@ This page shows how long video takes from the camera to the viewer's screen ("gl
 
 ## Results
 
-Measured on 2026-12-03 with pi-webrtc v4.1.0, through [Cloudflare Realtime](../signaling/sfu.md#cloudflare-realtime) (`--use-cloudflare`).
+Measured on 2026-12-03 (1080p on 2026-12-04) with pi-webrtc v4.1.0, through [Cloudflare Realtime](../signaling/sfu.md#cloudflare-realtime) (`--use-cloudflare`).
 
 | Resolution | Frame rate | Average | Most frames |
 |---|---|---|---|
 | 640×480 | 120 fps | 74 ms | 67–84 ms |
 | 1280×720 | 120 fps | 78 ms | 67–84 ms |
 | 1280×720 | 100 fps | 80 ms | 67–100 ms |
+| 1920×1080 | 50 fps | 110 ms | 99–133 ms |
 
 We read 20 frames for each row, with two clocks in each frame. On Wi-Fi, a frame sometimes takes about 170 ms.
 
@@ -53,6 +54,7 @@ We read 20 frames for each row, with two clocks in each frame. On Wi-Fi, a frame
 ## What changes the delay
 
 - **Frame rate:** at a higher frame rate, each step waits less for the next frame.
+- **Resolution:** a bigger frame takes longer to encode in software. 1080p at 50 fps is about 30 ms slower than 720p at 120 fps.
 - **The screen:** a 60 Hz screen shows a new picture every 16.7 ms, so single readings move in steps of about 17 ms. A phone screen can add 40 to 50 ms.
 - **Distance:** each end adds its own round trip to its nearest Cloudflare location.
 - **Wi-Fi:** busy or weak Wi-Fi causes short spikes. Use 5 GHz, or a cable.
