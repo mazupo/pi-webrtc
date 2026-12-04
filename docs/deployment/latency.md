@@ -16,7 +16,7 @@ We read 20 frames for each row, with two clocks in each frame. On Wi-Fi, a frame
 
 ### Test setup
 
-- **Device:** Raspberry Pi 5 with Camera Module 3 (IMX708), Raspberry Pi OS (Debian 13). The Pi 5 has no hardware encoder, so pi-webrtc encodes H.264 in software.
+- **Device:** Raspberry Pi 5 with Camera Module 3 (IMX708), Raspberry Pi OS (Debian 13). The Pi 5 has no hardware encoder, so pi-webrtc encodes VP8 in software (the first codec it offers).
 - **Network:** the device and the viewer are on the same 5 GHz Wi-Fi, so both use the same Cloudflare location. The round trip to Cloudflare is about 5 ms.
 - **Viewer:** Chrome 158 on Windows 11, with a 60 Hz screen.
 
