@@ -71,6 +71,8 @@ The device streams only while someone watches:
 
 The camera stays on the whole time, so recording is not affected.
 
+From the camera to the viewer's screen takes about 80 ms. See [Latency](../deployment/latency.md).
+
 ### Free test server
 
 | URL | Device public key | Viewer public key |
