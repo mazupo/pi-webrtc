@@ -79,7 +79,7 @@ Use Chrome. If it asks to access devices on your local network, select **Allow**
 
 ## 6. Make the video sharper
 
-The default video is 640×480 at 30 fps. Stop pi-webrtc with `Ctrl+C`, and start it with a larger size:
+The default video is 1280×720 at 30 fps. Stop pi-webrtc with `Ctrl+C`, and start it with a larger size:
 
 ```bash
 ./pi-webrtc --camera=libargus:0 --width=1920 --height=1080 --fps=60 --uid=my-jetson --no-audio --use-whep --hw-accel

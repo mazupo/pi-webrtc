@@ -35,8 +35,8 @@ struct VideoCaptureConfig {
     std::string camera = ""; // --camera as given, e.g. libcamera:0 or an RTSP URL
     uint32_t camera_id = 0;
     uint32_t format = 0; // V4L2 pixel format
-    int width = 640;
-    int height = 480;
+    int width = 1280;
+    int height = 720;
     int fps = 30;
     int rotation = 0;
     int num_streams = 1;

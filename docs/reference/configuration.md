@@ -28,8 +28,8 @@ applies here too.
 | `--v4l2-format` | `i420` | Input format of a V4L2 camera: `i420`, `yuyv`, `mjpeg`, `h264`. Ignored by other backends. |
 | `--uid` | | Unique id identifying this device. **Required.** |
 | `--fps` | `30` | Camera frames per second. |
-| `--width` | `640` | Camera frame width. |
-| `--height` | `480` | Camera frame height. |
+| `--width` | `1280` | Camera frame width. |
+| `--height` | `720` | Camera frame height. |
 | `--rotation` | `0` | Rotation angle: `0`, `90`, `180`, `270`. |
 
 ## Sub-stream
