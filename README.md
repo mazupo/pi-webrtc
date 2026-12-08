@@ -56,7 +56,7 @@ Sign in to [Mazupo Cloud](https://cloud.mazupo.com) for free, open **WHEP**, ent
 
 Step-by-step guides: [Raspberry Pi](./docs/getting-started/raspberry-pi.md) · [NVIDIA Jetson](./docs/getting-started/jetson.md) · [Watch from anywhere with MQTT](./docs/signaling/mqtt.md)
 
-![preview_demo](https://github.com/user-attachments/assets/d472b6e0-8104-4aaf-b02b-9925c5c363d0)
+![Quick Start on a Raspberry Pi 5, played from the WHEP page of Mazupo Cloud](https://github.com/user-attachments/assets/dc23de29-5007-41ee-9a1f-da9c2a2d4502)
 
 ## Hardware
 
