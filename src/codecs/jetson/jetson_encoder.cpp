@@ -13,6 +13,8 @@ const int BUFFER_NUM = 4;
 const int kVbvFrames = 2;
 // At 300 kbit, 1080p encodes hit BlockSide errors or stalled at 30 fps.
 const uint32_t kMinVbvBits = 400000;
+// How long Stop() waits for the last buffer.
+const uint32_t kStopWaitMs = 1000;
 
 static std::atomic<uint32_t> global_enc_id{0};
 
@@ -30,24 +32,27 @@ std::unique_ptr<JetsonEncoder> JetsonEncoder::Create(EncoderConfig config) {
 JetsonEncoder::JetsonEncoder(EncoderConfig config, const char *name)
     : abort_(true),
       encoder_(nullptr),
+      capture_link_(nullptr),
       name_(name),
       config_(config) {}
 
 JetsonEncoder::~JetsonEncoder() {
-    abort_ = true;
+    if (!encoder_) {
+        return;
+    }
 
-    SendEOS();
-
-    /* Wait till capture plane DQ Thread finishes
-       i.e. all the capture plane buffers are dequeued */
-    encoder_->capture_plane.waitForDQThread(-1);
+    // Freeing the encoder would wait for its thread forever.
+    if (capture_link_ && !Stop()) {
+        ERROR_PRINT("Leaving the encoder, which did not stop.");
+        // Waits out a running callback.
+        std::lock_guard<std::mutex> lock(capture_link_->mutex);
+        capture_link_->encoder = nullptr;
+        return;
+    }
     encoder_->capture_plane.deinitPlane();
     encoder_->output_plane.deinitPlane();
-
-    if (encoder_) {
-        delete encoder_;
-        encoder_ = nullptr;
-    }
+    delete encoder_;
+    delete capture_link_;
 
     DEBUG_PRINT("~JetsonEncoder");
 }
@@ -229,7 +234,8 @@ void JetsonEncoder::Start() {
     /* startDQThread starts a thread internally which calls the
        encoderCapturePlaneDqCallback whenever a buffer is dequeued
        on the plane */
-    encoder_->capture_plane.startDQThread(this);
+    capture_link_ = new CaptureLink{.encoder = this};
+    encoder_->capture_plane.startDQThread(capture_link_);
 
     PrepareCaptureBuffer();
 
@@ -297,7 +303,12 @@ void JetsonEncoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
 
 bool JetsonEncoder::EncoderCapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, NvBuffer *buffer,
                                                   NvBuffer *shared_buffer, void *arg) {
-    JetsonEncoder *thiz = (JetsonEncoder *)arg;
+    auto *link = static_cast<CaptureLink *>(arg);
+    std::lock_guard<std::mutex> lock(link->mutex);
+    JetsonEncoder *thiz = link->encoder;
+    if (!thiz) {
+        return false;
+    }
 
     if (!v4l2_buf) {
         thiz->abort_ = true;
@@ -324,8 +335,8 @@ bool JetsonEncoder::EncoderCapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, 
         return false;
     }
 
-    /* GOT EOS from encoder. Stop dqthread */
-    if (buffer->planes[0].bytesused == 0) {
+    // The last buffer after the stop command.
+    if (buffer->planes[0].bytesused == 0 || (v4l2_buf->flags & V4L2_BUF_FLAG_LAST)) {
         DEBUG_PRINT("Got EOS, exiting jetson encoder.");
         return false;
     }
@@ -362,26 +373,18 @@ void JetsonEncoder::ConvertI420ToYUV420M(
     }
 }
 
-// Send End of Stream to encoder by queueing on the output plane a buffer with bytesused = 0 for
-// the 0th plane (v4l2_buffer.m.planes[0].bytesused = 0).
-void JetsonEncoder::SendEOS() {
-    struct v4l2_buffer v4l2_buffer;
-    struct v4l2_plane planes[MAX_PLANES];
-    NvBuffer *buffer;
-
-    memset(&v4l2_buffer, 0, sizeof(v4l2_buffer));
-    memset(planes, 0, MAX_PLANES * sizeof(struct v4l2_plane));
-    v4l2_buffer.m.planes = planes;
-
-    if (encoder_->output_plane.getNumQueuedBuffers() == encoder_->output_plane.getNumBuffers()) {
-        if (encoder_->output_plane.dqBuffer(v4l2_buffer, &buffer, NULL, 10) < 0) {
-            ERROR_PRINT("Failed to dqBuffer at encoder while sending eos");
-        }
+// Drains queued frames; the last buffer then ends the thread (stream off would not).
+bool JetsonEncoder::Stop() {
+    abort_ = true;
+    if (encoder_->setEncoderCommand(V4L2_ENC_CMD_STOP, 1) < 0) {
+        ERROR_PRINT("The encoder refused the stop command.");
+        return false;
     }
-    planes[0].bytesused = 0;
-    if (encoder_->output_plane.qBuffer(v4l2_buffer, NULL) < 0) {
-        ERROR_PRINT("Failed to qBuffer at encoder while sending eos");
+    if (encoder_->capture_plane.waitForDQThread(kStopWaitMs) != 0) {
+        ERROR_PRINT("The encoder's last buffer did not come within %u ms.", kStopWaitMs);
+        return false;
     }
+    return true;
 }
 
 uint32_t JetsonEncoder::DisableAV1IVF() {
