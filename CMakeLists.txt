@@ -182,6 +182,12 @@ elseif(BUILD_TEST STREQUAL "jetson_encoder")
         capturer
         jetson_codecs
     )
+elseif(BUILD_TEST STREQUAL "jetson_encoder_stop")
+    add_executable(test-jetson-encoder-stop test/test_jetson_encoder_stop.cpp)
+    target_link_libraries(test-jetson-encoder-stop
+        capturer
+        jetson_codecs
+    )
 elseif(BUILD_TEST STREQUAL "jetson_decoder")
     add_executable(test-jetson-decoder test/test_jetson_decoder.cpp)
     target_link_libraries(test-jetson-decoder

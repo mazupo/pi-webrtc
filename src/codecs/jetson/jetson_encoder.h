@@ -7,6 +7,8 @@
 
 #include <NvVideoEncoder.h>
 
+#include <mutex>
+
 class JetsonEncoder : public FrameProcessor {
   public:
     static std::unique_ptr<JetsonEncoder> Create(EncoderConfig config);
@@ -24,7 +26,14 @@ class JetsonEncoder : public FrameProcessor {
     bool Initialize() override;
 
   private:
+    // Lets the capture thread reach this encoder; emptied and leaked if the thread never stops.
+    struct CaptureLink {
+        std::mutex mutex;
+        JetsonEncoder *encoder;
+    };
+
     NvVideoEncoder *encoder_;
+    CaptureLink *capture_link_;
     std::atomic<bool> abort_;
     const char *name_;
     EncoderConfig config_;
@@ -33,7 +42,7 @@ class JetsonEncoder : public FrameProcessor {
     bool CreateVideoEncoder();
     bool PrepareCaptureBuffer();
     void Start();
-    void SendEOS();
+    bool Stop();
     static bool EncoderCapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, NvBuffer *buffer,
                                               NvBuffer *shared_buffer, void *arg);
     void ConvertI420ToYUV420M(NvBuffer *nv_buffer,
