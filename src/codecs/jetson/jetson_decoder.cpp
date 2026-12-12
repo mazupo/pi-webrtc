@@ -20,6 +20,8 @@ const int INPUT_WAIT_MS = 200;
 const int FIRST_SIZE_WAIT_MS = 1000;
 // Warn when no IDR frame has arrived after this long.
 const auto SLOW_START_WARNING = std::chrono::seconds(5);
+// How long Stop() waits for the capture thread.
+const uint32_t STOP_WAIT_MS = 1000;
 
 std::atomic<uint32_t> global_dec_id{0};
 
@@ -37,6 +39,7 @@ std::unique_ptr<JetsonDecoder> JetsonDecoder::Create(DecoderConfig config) {
 
 JetsonDecoder::JetsonDecoder(DecoderConfig config, std::string name)
     : decoder_(nullptr),
+      capture_link_(nullptr),
       name_(std::move(name)),
       config_(config),
       frame_size_(config.width * config.height * 3 / 2),
@@ -52,15 +55,19 @@ JetsonDecoder::JetsonDecoder(DecoderConfig config, std::string name)
 JetsonDecoder::~JetsonDecoder() {
     abort_ = true;
 
-    if (decoder_) {
-        if (capture_ready_) {
-            SendEOS();
-            decoder_->capture_plane.waitForDQThread(2000);
+    // Freeing the decoder would wait for its thread forever.
+    if (capture_link_ && !Stop()) {
+        ERROR_PRINT("Leaving the decoder, which did not stop.");
+        // Waits out a running callback.
+        std::lock_guard<std::mutex> lock(capture_link_->mutex);
+        capture_link_->decoder = nullptr;
+    } else if (decoder_) {
+        if (capture_link_) {
             decoder_->capture_plane.deinitPlane();
         }
         decoder_->output_plane.deinitPlane();
         delete decoder_;
-        decoder_ = nullptr;
+        delete capture_link_;
     }
 
     while (auto item = free_buffers_.pop()) {
@@ -224,7 +231,8 @@ bool JetsonDecoder::SetupCapturePlane() {
         ORIGINATE_ERROR("Failed to stream on capture plane");
 
     decoder_->capture_plane.setDQThreadCallback(CapturePlaneDqCallback);
-    decoder_->capture_plane.startDQThread(this);
+    capture_link_ = new CaptureLink{.decoder = this};
+    decoder_->capture_plane.startDQThread(capture_link_);
 
     return PrepareCaptureBuffer();
 }
@@ -347,15 +355,21 @@ void JetsonDecoder::Transform(int src_dma_fd,
 
 bool JetsonDecoder::CapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, NvBuffer *buffer,
                                            NvBuffer *shared_buffer, void *arg) {
-    JetsonDecoder *thiz = (JetsonDecoder *)arg;
+    auto *link = static_cast<CaptureLink *>(arg);
+    std::lock_guard<std::mutex> lock(link->mutex);
+    JetsonDecoder *thiz = link->decoder;
+    if (!thiz) {
+        return false;
+    }
 
+    // Stream off when stopping, else a driver error.
     if (!v4l2_buf || !buffer || buffer->planes[0].bytesused == 0) {
         if (!thiz->abort_) {
-            ERROR_PRINT("Decoder capture plane stopped before EOS was requested");
+            ERROR_PRINT("Decoder capture plane stopped before the decoder was stopped");
             thiz->abort_ = true;
             thiz->decoder_->abort();
         }
-        DEBUG_PRINT("Got EOS, exiting jetson decoder.");
+        DEBUG_PRINT("Decoder capture plane stopped.");
         return false;
     }
 
@@ -364,32 +378,29 @@ bool JetsonDecoder::CapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, NvBuffe
         thiz->Transform(buffer->planes[0].fd, item.value());
     }
 
+    // Fails after stream off when stopping.
     if (thiz->decoder_->capture_plane.qBuffer(*v4l2_buf, nullptr) < 0) {
-        thiz->abort_ = true;
-        thiz->decoder_->abort();
-        ERROR_PRINT("Failed to enqueue buffer to decoder capture plane");
+        if (!thiz->abort_) {
+            ERROR_PRINT("Failed to enqueue buffer to decoder capture plane");
+            thiz->abort_ = true;
+            thiz->decoder_->abort();
+        }
         return false;
     }
 
     return true;
 }
 
-void JetsonDecoder::SendEOS() {
-    struct v4l2_buffer v4l2_buf;
-    struct v4l2_plane planes[MAX_PLANES];
-    NvBuffer *buffer;
-
-    memset(&v4l2_buf, 0, sizeof(v4l2_buf));
-    memset(planes, 0, sizeof(planes));
-    v4l2_buf.m.planes = planes;
-
-    if (decoder_->output_plane.getNumQueuedBuffers() == decoder_->output_plane.getNumBuffers()) {
-        if (decoder_->output_plane.dqBuffer(v4l2_buf, &buffer, nullptr, 10) < 0) {
-            ERROR_PRINT("Failed to dqBuffer at decoder while sending eos");
-        }
+// Stream off ends the thread at once, dropping frames in flight (the library logs Broken pipe).
+// EOS is not used: it needs a free input buffer, and taking one can block.
+bool JetsonDecoder::Stop() {
+    if (decoder_->capture_plane.setStreamStatus(false) < 0) {
+        ERROR_PRINT("The decoder's capture plane did not stream off.");
+        return false;
     }
-    planes[0].bytesused = 0;
-    if (decoder_->output_plane.qBuffer(v4l2_buf, nullptr) < 0) {
-        ERROR_PRINT("Failed to qBuffer at decoder while sending eos");
+    if (decoder_->capture_plane.waitForDQThread(STOP_WAIT_MS) != 0) {
+        ERROR_PRINT("The decoder's capture thread did not end within %u ms.", STOP_WAIT_MS);
+        return false;
     }
+    return true;
 }

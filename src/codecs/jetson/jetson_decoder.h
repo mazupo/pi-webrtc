@@ -5,6 +5,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "codecs/frame_processor.h"
@@ -28,7 +29,13 @@ class JetsonDecoder : public FrameProcessor {
     bool Initialize() override;
 
   private:
+    // Lets the capture thread reach this decoder; emptied and leaked if the thread never stops.
+    struct CaptureLink {
+        std::mutex mutex;
+        JetsonDecoder *decoder;
+    };
     NvVideoDecoder *decoder_;
+    CaptureLink *capture_link_;
     std::string name_;
     DecoderConfig config_;
     uint32_t frame_size_;
@@ -51,7 +58,7 @@ class JetsonDecoder : public FrameProcessor {
     bool SetupCapturePlane();
     bool PrepareCaptureBuffer();
     void Transform(int src_dma_fd, const std::function<void(V4L2FrameBufferRef)> &on_capture);
-    void SendEOS();
+    bool Stop();
     static bool CapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, NvBuffer *buffer,
                                        NvBuffer *shared_buffer, void *arg);
 };
