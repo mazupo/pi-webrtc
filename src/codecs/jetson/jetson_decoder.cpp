@@ -118,6 +118,9 @@ bool JetsonDecoder::CreateVideoDecoder() {
 
     if (decoder_->output_plane.setupPlane(V4L2_MEMORY_MMAP, INPUT_BUFFER_NUM, true, false) < 0)
         ORIGINATE_ERROR("Could not setup output plane");
+    for (uint32_t i = 0; i < decoder_->output_plane.getNumBuffers(); i++) {
+        free_inputs_.push_back(i);
+    }
 
     return true;
 }
@@ -269,7 +272,7 @@ void JetsonDecoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
     memset(output_planes, 0, sizeof(output_planes));
     v4l2_output_buf.m.planes = output_planes;
 
-    if (decoder_->output_plane.getNumQueuedBuffers() == decoder_->output_plane.getNumBuffers()) {
+    if (free_inputs_.empty()) {
         if (decoder_->output_plane.dqBuffer(v4l2_output_buf, &nv_buffer, nullptr, INPUT_WAIT_MS) <
             0) {
             if (latency::Enabled()) {
@@ -279,8 +282,8 @@ void JetsonDecoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
             return;
         }
     } else {
-        nv_buffer =
-            decoder_->output_plane.getNthBuffer(decoder_->output_plane.getNumQueuedBuffers());
+        nv_buffer = decoder_->output_plane.getNthBuffer(free_inputs_.back());
+        free_inputs_.pop_back();
         v4l2_output_buf.index = nv_buffer->index;
     }
 
@@ -288,6 +291,7 @@ void JetsonDecoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
     if (bytesused > nv_buffer->planes[0].length) {
         ERROR_PRINT("Compressed frame (%u bytes) exceeds the decoder input buffer (%u bytes)",
                     bytesused, nv_buffer->planes[0].length);
+        free_inputs_.push_back(nv_buffer->index);
         return;
     }
     memcpy(nv_buffer->planes[0].data, frame_buffer->Data(), bytesused);
@@ -296,6 +300,7 @@ void JetsonDecoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
 
     if (decoder_->output_plane.qBuffer(v4l2_output_buf, nullptr) < 0) {
         ERROR_PRINT("Failed to qBuffer at decoder output_plane");
+        free_inputs_.push_back(nv_buffer->index);
         return;
     }
 

@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "codecs/frame_processor.h"
 #include "common/thread_safe_queue.h"
@@ -36,6 +37,8 @@ class JetsonDecoder : public FrameProcessor {
     };
     NvVideoDecoder *decoder_;
     CaptureLink *capture_link_;
+    // Indexes of the input buffers the decoder does not hold.
+    std::vector<uint32_t> free_inputs_;
     std::string name_;
     DecoderConfig config_;
     uint32_t frame_size_;
