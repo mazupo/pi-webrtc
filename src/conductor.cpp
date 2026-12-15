@@ -26,6 +26,7 @@
 #include "codecs/encoder_factory.h"
 #include "codecs/jpeg/libjpeg_encoder.h"
 #include "common/logging.h"
+#include "common/utils.h"
 #include "ipc/gamepad_endpoint.h"
 #include "ipc/ipc_endpoint.h"
 #include "recorder/media_query.h"
@@ -421,7 +422,12 @@ void Conductor::TransferFile(const CommandChannel::Context &ctx) {
         return;
     }
 
-    const std::string &path = ctx.request.transfer_file().filepath();
+    const std::string &requested = ctx.request.transfer_file().filepath();
+    auto path = utils::FileInside(requested, {args.recorder.path, args.record_ondemand_path});
+    if (path.empty()) {
+        ERROR_PRINT("Refusing to send %s: not a file in the recording folders.", requested.c_str());
+        return;
+    }
 
     try {
         std::ifstream file(path, std::ios::binary | std::ios::ate);

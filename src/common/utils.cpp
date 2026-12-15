@@ -1,5 +1,6 @@
 #include "common/utils.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 
@@ -34,6 +35,29 @@ std::string GenerateUuid() {
     uuid_generate(uuid);
     uuid_unparse(uuid, uuid_str);
     return std::string(uuid_str);
+}
+
+std::string FileInside(const std::string &path, const std::vector<std::string> &dirs) {
+    std::error_code ec;
+    auto file = fs::canonical(path, ec);
+    if (ec || !fs::is_regular_file(file, ec)) {
+        return "";
+    }
+    for (const auto &dir : dirs) {
+        if (dir.empty()) {
+            continue;
+        }
+        auto root = fs::canonical(dir, ec);
+        if (ec) {
+            continue;
+        }
+        // Compare whole folder names, so /rec does not match /rec2.
+        auto root_end = std::mismatch(root.begin(), root.end(), file.begin(), file.end()).first;
+        if (root_end == root.end()) {
+            return file.string();
+        }
+    }
+    return "";
 }
 
 } // namespace utils
