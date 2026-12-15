@@ -15,10 +15,11 @@ class StreamChannel : public RtcChannel {
   public:
     static std::shared_ptr<StreamChannel>
     Create(webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
-           std::unique_ptr<ChannelFraming> framing);
+           std::unique_ptr<ChannelFraming> framing, std::shared_ptr<SendScheduler> scheduler);
 
     StreamChannel(webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
-                  std::unique_ptr<ChannelFraming> framing);
+                  std::unique_ptr<ChannelFraming> framing,
+                  std::shared_ptr<SendScheduler> scheduler);
 
     void Send(const std::string &request_id, const protocol::QueryFileResponse &response);
     void Send(const std::string &request_id, libjpeg_encoder::JpegBuffer image);

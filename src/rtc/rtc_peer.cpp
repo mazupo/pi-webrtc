@@ -78,6 +78,7 @@ void RtcPeer::Terminate() {
     modified_desc_.release();
 
     TerminateChannels();
+    scheduler_->Stop();
 }
 
 std::string RtcPeer::id() const { return id_; }
@@ -174,15 +175,15 @@ RtcPeer::AddChannel(ChannelRole role, webrtc::scoped_refptr<webrtc::DataChannelI
     std::shared_ptr<RtcChannel> channel;
     switch (role) {
         case ChannelRole::Command:
-            channel = CommandChannel::Create(std::move(dc), std::move(framing));
+            channel = CommandChannel::Create(std::move(dc), std::move(framing), scheduler_);
             break;
         case ChannelRole::Stream:
-            channel = StreamChannel::Create(std::move(dc), std::move(framing));
+            channel = StreamChannel::Create(std::move(dc), std::move(framing), scheduler_);
             break;
         case ChannelRole::Lossy:
         case ChannelRole::Reliable:
-            channel =
-                IpcChannel::Create(role, std::move(dc), std::move(framing), endpoint_registry_);
+            channel = IpcChannel::Create(role, std::move(dc), std::move(framing), scheduler_,
+                                         endpoint_registry_);
             break;
     }
 

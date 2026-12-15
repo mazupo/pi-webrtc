@@ -2,9 +2,7 @@
 #define RTC_CHANNEL_H_
 
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -12,13 +10,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 #include "proto/packet.pb.h"
 #include <api/data_channel_interface.h>
 
 #include "rtc/datachannel/channel_framing.h"
+#include "rtc/datachannel/send_scheduler.h"
 
 // What a data channel is *for*. Label, stream id and SCTP options belong to the role;
 // how a channel is opened and framed does not -- that varies by backend, applied by
@@ -86,13 +84,13 @@ webrtc::DataChannelInit RoleInit(ChannelRole role);
 // it fits in one LiveKit data packet (15 KiB).
 inline constexpr size_t kStreamChunkSize = 14 * 1024;
 
-// Machinery shared by every data channel: an outbound queue so the caller is never
-// blocked on a WebRTC thread, backpressure, framing, and the chunked-stream writer. What
-// an inbound packet means is left to the subclass.
-class RtcChannel : public webrtc::DataChannelObserver {
+// What every data channel shares: framing, stream writing, and sending through the peer's
+// scheduler, which never blocks the caller. The subclass handles inbound packets.
+class RtcChannel : public webrtc::DataChannelObserver,
+                   public SendSink {
   public:
     RtcChannel(ChannelRole role, webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
-               std::unique_ptr<ChannelFraming> framing);
+               std::unique_ptr<ChannelFraming> framing, std::shared_ptr<SendScheduler> scheduler);
     virtual ~RtcChannel();
 
     RtcChannel(const RtcChannel &) = delete;
@@ -101,7 +99,7 @@ class RtcChannel : public webrtc::DataChannelObserver {
     ChannelRole role() const { return role_; }
     std::string id() const { return id_; }
     std::string label() const { return label_; }
-    bool IsOpen() const;
+    bool IsOpen() const final;
 
     void OnClosed(std::function<void()> func);
     void Terminate();
@@ -109,6 +107,7 @@ class RtcChannel : public webrtc::DataChannelObserver {
     // webrtc::DataChannelObserver
     void OnStateChange() override;
     void OnMessage(const webrtc::DataBuffer &buffer) override;
+    void OnBufferedAmountChange(uint64_t sent_data_size) override;
 
   protected:
     virtual void OnPacket(const protocol::Packet &packet, const std::string &remote_id) = 0;
@@ -125,28 +124,28 @@ class RtcChannel : public webrtc::DataChannelObserver {
     webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel;
 
   private:
-    void SendBytes(const uint8_t *data, size_t size);
+    // SendSink
+    void Write(const std::string &bytes) final;
+    void SetState(webrtc::DataChannelInterface::DataState state);
+    void Enqueue(const protocol::Packet &packet, SendPriority priority,
+                 const std::string &stream_id = "");
     std::string SendStreamHeader(const std::string &request_id, const std::string &mime_type,
                                  size_t total_length);
-    void SendStreamChunk(const std::string &stream_id, size_t offset, const char *data,
-                         size_t size);
-    void SendStreamTrailer(const std::string &stream_id, const std::string &reason);
-    void SendLoop();
-    void StopSendThread();
+    void SendStreamChunk(SendPriority priority, const std::string &stream_id, size_t offset,
+                         const char *data, size_t size);
+    void SendStreamTrailer(SendPriority priority, const std::string &stream_id,
+                           const std::string &reason);
 
     ChannelRole role_;
     std::string id_;
     std::string label_;
     std::unique_ptr<ChannelFraming> framing_;
+    std::shared_ptr<SendScheduler> scheduler_;
+    std::atomic<bool> is_opened_{false};
+    std::atomic<bool> is_closed_{false};
 
     std::mutex closed_mutex_;
     std::vector<std::function<void()>> on_closed_funcs_;
-
-    std::deque<std::string> send_queue_;
-    std::mutex send_mutex_;
-    std::condition_variable send_cv_;
-    std::thread send_thread_;
-    std::atomic<bool> send_thread_running_{false};
 };
 
 #endif // RTC_CHANNEL_H_

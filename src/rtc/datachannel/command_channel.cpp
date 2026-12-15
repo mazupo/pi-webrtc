@@ -4,13 +4,17 @@
 
 std::shared_ptr<CommandChannel>
 CommandChannel::Create(webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
-                       std::unique_ptr<ChannelFraming> framing) {
-    return std::make_shared<CommandChannel>(std::move(data_channel), std::move(framing));
+                       std::unique_ptr<ChannelFraming> framing,
+                       std::shared_ptr<SendScheduler> scheduler) {
+    return std::make_shared<CommandChannel>(std::move(data_channel), std::move(framing),
+                                            std::move(scheduler));
 }
 
 CommandChannel::CommandChannel(webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
-                               std::unique_ptr<ChannelFraming> framing)
-    : RtcChannel(ChannelRole::Command, std::move(data_channel), std::move(framing)) {}
+                               std::unique_ptr<ChannelFraming> framing,
+                               std::shared_ptr<SendScheduler> scheduler)
+    : RtcChannel(ChannelRole::Command, std::move(data_channel), std::move(framing),
+                 std::move(scheduler)) {}
 
 void CommandChannel::SetStreamChannel(std::weak_ptr<StreamChannel> stream) {
     stream_ = std::move(stream);
