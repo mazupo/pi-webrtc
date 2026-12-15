@@ -6,12 +6,12 @@ This works with `--use-mqtt`, `--use-livekit` and `--use-cloudflare`.
 
 ## Two channels
 
-With [`--enable-ipc`](../reference/configuration.md#ipc), pi-webrtc opens two extra channels:
+With [`--enable-ipc`](../reference/configuration.md#ipc), pi-webrtc passes IPC messages on its two channels:
 
 | Channel | Use it for |
 |:--:|---|
 | Lossy | Messages where old data can be dropped, such as live sensor values |
-| Reliable | Messages that must arrive, such as commands |
+| Reliable | Messages that must arrive, such as remote-control commands |
 
 The client chooses the channel for each message. [client-sdk-js](https://github.com/mazupo/client-sdk-js) uses the reliable channel by default.
 

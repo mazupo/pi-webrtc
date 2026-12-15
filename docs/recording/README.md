@@ -71,11 +71,13 @@ With `--record-mode=on-demand` (or `both`), a connected viewer starts and stops 
 
 The response contains the path of the file. The client can download it later with `TRANSFER_FILE`.
 
+Recording stops by itself when the viewer that started it leaves. With Cloudflare, it also stops when that viewer gives up control. If the device is offline when the viewer leaves, it can miss this and keep recording.
+
 On-demand files are saved under `--record-ondemand-path`, apart from the background recordings. So rotation and browsing treat them separately.
 
 ## Browsing recordings
 
-Clients list and download recordings over the same DataChannel. `QUERY_FILE` returns file details: the path, the length, and a small base64 JPEG thumbnail. `TRANSFER_FILE` sends the file itself, in chunks.
+Clients list and download recordings over the same DataChannel. `QUERY_FILE` returns file details: the path, the length, and a small base64 JPEG thumbnail. `TRANSFER_FILE` sends the file itself, up to 1 MiB at a time. See [Download a file](../reference/datachannels.md#download-a-file).
 
 `QueryFileRequest` takes a `type` and a `parameter`:
 

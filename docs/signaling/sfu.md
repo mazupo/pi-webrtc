@@ -120,7 +120,7 @@ Viewers in a room can talk to each other, and the device plays their voices on i
 - `--uid`: the name of the device in the room.
 - [`--livekit-secret`](../pro.md#pro-features) (pi-webrtc Pro): creates the LiveKit access token on the device, so you do not need a token server.
 
-Anyone who joins the same room can watch the stream. With `--enable-ipc`, DataChannel messages also go to everyone in the room.
+Anyone who joins the same room can watch the stream. With `--enable-ipc`, IPC messages from the device also go to everyone in the room.
 
 Viewers in the room can talk. The device plays their voices only with `--enable-ipc`, and then it also gets the other devices' video and audio. See [Two-way audio](../media/audio.md#what-works-where).
 
@@ -128,6 +128,9 @@ Viewers in the room can talk. The device plays their voices only with `--enable-
 
 See [Play through the LiveKit SFU](https://mazupo.com/docs/client-sdk-js/guides/livekit).
 
-## Keep device control with MQTT
+## Commands
 
-SFU viewers do not get the built-in `command` and `stream` DataChannels. So snapshots, recording control, camera control and file transfer only work over MQTT. You can turn on `--use-mqtt` together with an SFU: the SFU carries the viewers, and MQTT keeps those commands. See [DataChannels](../reference/datachannels.md).
+SFU viewers can take snapshots, control recording and the camera, and download files, as over MQTT. Only the viewer that sent a command gets the answer. See [DataChannels](../reference/datachannels.md).
+
+- **Cloudflare:** only the viewer that controls the device can send commands.
+- **LiveKit:** every viewer in the room can send commands.

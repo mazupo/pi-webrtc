@@ -29,5 +29,5 @@ pi-webrtc serves WHEP over plain HTTP. A player page loaded over `https://` then
 
 ## Limits
 
-- WHEP carries no DataChannel. Snapshots, recording control, file transfer and IPC do not work over WHEP. Use [MQTT](mqtt.md) for them.
+- WHEP carries no DataChannel. Snapshots, recording control, file transfer and IPC do not work over WHEP. Use [MQTT](mqtt.md) or an [SFU](sfu.md) for them.
 - Each viewer gets its own connection and its own encoder on the device. For many viewers, use an [SFU](sfu.md).
