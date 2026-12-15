@@ -1,6 +1,7 @@
 #include "request_handler.h"
 
 #include <algorithm>
+#include <filesystem>
 
 #include "capturer/video_capturer.h"
 #include "common/logging.h"
@@ -10,8 +11,21 @@
 
 namespace {
 
+constexpr uint64_t kMaxFilePart = 1024 * 1024;
+
 // A request can still come this long after its asker left.
 constexpr auto kGoneGrace = std::chrono::seconds(2);
+
+std::string MimeType(const std::string &path) {
+    auto ext = std::filesystem::path(path).extension().string();
+    if (ext == ".mp4") {
+        return "video/mp4";
+    }
+    if (ext == ".jpg") {
+        return "image/jpeg";
+    }
+    return "application/octet-stream";
+}
 
 } // namespace
 
@@ -166,7 +180,8 @@ void RequestHandler::TransferFile(const protocol::TransferFileRequest &request,
         answer.Fail("not found");
         return;
     }
-    answer.Send(file);
+    auto length = request.length() ? std::min(request.length(), kMaxFilePart) : kMaxFilePart;
+    answer.SendFile(file, request.offset(), length, MimeType(path));
 }
 
 void RequestHandler::ControlCamera(const protocol::ControlCameraRequest &request) {

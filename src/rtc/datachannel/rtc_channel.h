@@ -105,8 +105,10 @@ class RtcChannel : public webrtc::DataChannelObserver,
     // Sends a body as one Stream: header, chunks and trailer.
     void SendStream(const std::string &request_id, const std::string &mime_type,
                     const uint8_t *data, size_t size, const std::string &to = "");
+    // `length` bytes of `file` from `offset`, or up to its end.
     void SendStream(const std::string &request_id, const std::string &mime_type,
-                    std::ifstream &file, const std::string &to = "");
+                    std::ifstream &file, uint64_t offset, uint64_t length,
+                    const std::string &to = "");
     // An empty stream that ends with `reason`: the request failed.
     void FailStream(const std::string &request_id, const std::string &reason,
                     const std::string &to = "");
@@ -129,7 +131,7 @@ class RtcChannel : public webrtc::DataChannelObserver,
     void Enqueue(const protocol::Packet &packet, SendPriority priority, const std::string &to,
                  const std::string &stream_id = "");
     std::string SendStreamHeader(const std::string &request_id, const std::string &mime_type,
-                                 size_t total_length, const std::string &to);
+                                 uint64_t total_length, uint64_t file_size, const std::string &to);
     void SendStreamChunk(SendPriority priority, const std::string &stream_id, size_t offset,
                          const char *data, size_t size, const std::string &to);
     void SendStreamTrailer(SendPriority priority, const std::string &stream_id,

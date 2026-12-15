@@ -23,7 +23,8 @@ class Answer {
     void Send(const protocol::Response &response) const;
     void Send(const protocol::QueryFileResponse &response) const;
     void Send(libjpeg_encoder::JpegBuffer image) const;
-    void Send(std::ifstream &file) const;
+    void SendFile(std::ifstream &file, uint64_t offset, uint64_t length,
+                  const std::string &mime_type) const;
     void Fail(const std::string &reason) const;
 
   private:

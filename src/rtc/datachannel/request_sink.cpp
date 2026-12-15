@@ -63,11 +63,12 @@ void Answer::Send(libjpeg_encoder::JpegBuffer image) const {
     DEBUG_PRINT("Image sent: %lu bytes", image.length);
 }
 
-void Answer::Send(std::ifstream &file) const {
+void Answer::SendFile(std::ifstream &file, uint64_t offset, uint64_t length,
+                      const std::string &mime_type) const {
     if (!HasChannel() || IsBusy()) {
         return;
     }
-    channel_->SendStream(request_id_, "application/octet-stream", file, to_);
+    channel_->SendStream(request_id_, mime_type, file, offset, length, to_);
 }
 
 void Answer::Fail(const std::string &reason) const {

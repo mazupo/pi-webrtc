@@ -150,8 +150,8 @@ void RtcChannel::Enqueue(const protocol::Packet &packet, SendPriority priority,
 }
 
 std::string RtcChannel::SendStreamHeader(const std::string &request_id,
-                                         const std::string &mime_type, size_t total_length,
-                                         const std::string &to) {
+                                         const std::string &mime_type, uint64_t total_length,
+                                         uint64_t file_size, const std::string &to) {
     auto stream_id = utils::GenerateUuid();
 
     protocol::Packet pkt;
@@ -162,6 +162,9 @@ std::string RtcChannel::SendStreamHeader(const std::string &request_id,
     header->set_total_length(total_length);
     if (!mime_type.empty()) {
         header->set_mime_type(mime_type);
+    }
+    if (file_size > 0) {
+        header->set_file_size(file_size);
     }
     Enqueue(pkt, StreamPriority(request_id), to, stream_id);
 
@@ -194,7 +197,7 @@ void RtcChannel::SendStreamTrailer(SendPriority priority, const std::string &str
 void RtcChannel::SendStream(const std::string &request_id, const std::string &mime_type,
                             const uint8_t *data, size_t size, const std::string &to) {
     auto priority = StreamPriority(request_id);
-    auto stream_id = SendStreamHeader(request_id, mime_type, size, to);
+    auto stream_id = SendStreamHeader(request_id, mime_type, size, 0, to);
 
     size_t offset = 0;
     while (offset < size) {
@@ -208,29 +211,38 @@ void RtcChannel::SendStream(const std::string &request_id, const std::string &mi
 }
 
 void RtcChannel::SendStream(const std::string &request_id, const std::string &mime_type,
-                            std::ifstream &file, const std::string &to) {
+                            std::ifstream &file, uint64_t offset, uint64_t length,
+                            const std::string &to) {
     if (!file.is_open()) {
         ERROR_PRINT("SendStream: file is not open, aborting transfer");
         return;
     }
 
     file.seekg(0, std::ios::end);
-    size_t total_size = file.tellg();
-    file.seekg(0, std::ios::beg);
+    uint64_t file_size = file.tellg();
+    offset = std::min(offset, file_size);
+    length = std::min(length, file_size - offset);
+    file.seekg(offset);
 
     auto priority = StreamPriority(request_id);
-    auto stream_id = SendStreamHeader(request_id, mime_type, total_size, to);
+    auto stream_id = SendStreamHeader(request_id, mime_type, length, file_size, to);
 
     std::vector<char> buffer(kStreamChunkSize);
-    size_t offset = 0;
-    while (file.read(buffer.data(), kStreamChunkSize) || file.gcount() > 0) {
+    uint64_t sent = 0;
+    while (sent < length) {
+        auto want = std::min<uint64_t>(kStreamChunkSize, length - sent);
+        file.read(buffer.data(), want);
         size_t read_size = file.gcount();
-        SendStreamChunk(priority, stream_id, offset, buffer.data(), read_size, to);
-        offset += read_size;
+        if (read_size == 0) {
+            break;
+        }
+        SendStreamChunk(priority, stream_id, sent, buffer.data(), read_size, to);
+        sent += read_size;
     }
 
-    if (offset != total_size) {
-        ERROR_PRINT("File transfer read %zu of %zu bytes, aborting stream", offset, total_size);
+    if (sent != length) {
+        ERROR_PRINT("File transfer read %llu of %llu bytes, aborting stream",
+                    static_cast<unsigned long long>(sent), static_cast<unsigned long long>(length));
         SendStreamTrailer(priority, stream_id, "read error", to);
         return;
     }
@@ -240,6 +252,6 @@ void RtcChannel::SendStream(const std::string &request_id, const std::string &mi
 
 void RtcChannel::FailStream(const std::string &request_id, const std::string &reason,
                             const std::string &to) {
-    auto stream_id = SendStreamHeader(request_id, "", 0, to);
+    auto stream_id = SendStreamHeader(request_id, "", 0, 0, to);
     SendStreamTrailer(StreamPriority(request_id), stream_id, reason, to);
 }
