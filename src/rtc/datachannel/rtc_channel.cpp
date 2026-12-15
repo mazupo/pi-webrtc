@@ -17,12 +17,9 @@ SendPriority StreamPriority(const std::string &request_id) {
 webrtc::DataChannelInit RoleInit(ChannelRole role) {
     webrtc::DataChannelInit init;
     switch (role) {
-        case ChannelRole::Command:
         case ChannelRole::Reliable:
+        case ChannelRole::Reply:
             init.ordered = true;
-            break;
-        case ChannelRole::Stream:
-            init.ordered = false;
             break;
         case ChannelRole::Lossy:
             init.ordered = false;
@@ -36,13 +33,14 @@ webrtc::DataChannelInit RoleInit(ChannelRole role) {
 RtcChannel::RtcChannel(ChannelRole role,
                        webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
                        std::unique_ptr<ChannelFraming> framing,
-                       std::shared_ptr<SendScheduler> scheduler)
+                       std::shared_ptr<SendScheduler> scheduler, RequestFunc on_request)
     : data_channel(data_channel),
       role_(role),
       id_(utils::GenerateUuid()),
       label_(data_channel->label()),
       framing_(std::move(framing)),
-      scheduler_(std::move(scheduler)) {
+      scheduler_(std::move(scheduler)),
+      on_request_(std::move(on_request)) {
     data_channel->RegisterObserver(this);
     // OnStateChange only reports changes.
     SetState(data_channel->state());
@@ -56,6 +54,8 @@ RtcChannel::~RtcChannel() {
 }
 
 bool RtcChannel::IsOpen() const { return is_opened_ && !is_closed_; }
+
+uint64_t RtcChannel::Queued() const { return scheduler_->Queued(this); }
 
 // Once closed, it stays closed.
 void RtcChannel::SetState(webrtc::DataChannelInterface::DataState state) {
@@ -85,11 +85,6 @@ void RtcChannel::OnStateChange() {
     }
 }
 
-void RtcChannel::OnClosed(std::function<void()> func) {
-    std::lock_guard<std::mutex> lock(closed_mutex_);
-    on_closed_funcs_.push_back(std::move(func));
-}
-
 void RtcChannel::OnBufferedAmountChange(uint64_t sent_data_size) {
     scheduler_->OnSent(this, sent_data_size);
 }
@@ -101,15 +96,6 @@ void RtcChannel::Terminate() {
 
     data_channel->UnregisterObserver();
     data_channel->Close();
-
-    std::vector<std::function<void()>> funcs;
-    {
-        std::lock_guard<std::mutex> lock(closed_mutex_);
-        funcs.swap(on_closed_funcs_);
-    }
-    for (auto &func : funcs) {
-        func();
-    }
 }
 
 void RtcChannel::OnMessage(const webrtc::DataBuffer &buffer) {
@@ -128,24 +114,35 @@ void RtcChannel::OnMessage(const webrtc::DataBuffer &buffer) {
     DEBUG_PRINT("(%s) Received packet body case: %d", label_.c_str(),
                 static_cast<int>(packet.body_case()));
 
-    OnPacket(packet, remote_id);
+    if (!packet.has_request()) {
+        OnPacket(packet, remote_id);
+    } else if (on_request_) {
+        on_request_(packet, remote_id);
+    } else {
+        DEBUG_PRINT("(%s) Ignoring a request: this channel takes none", label_.c_str());
+    }
 }
 
-void RtcChannel::Send(const protocol::Packet &packet) {
+void RtcChannel::OnPacket(const protocol::Packet &packet, const std::string &remote_id) {
+    DEBUG_PRINT("(%s) Ignoring packet with body case %d", label_.c_str(),
+                static_cast<int>(packet.body_case()));
+}
+
+void RtcChannel::Send(const protocol::Packet &packet, const std::string &to) {
     auto priority =
         packet.has_request() || packet.has_response() ? SendPriority::High : SendPriority::Medium;
-    Enqueue(packet, priority);
+    Enqueue(packet, priority, to);
 }
 
 void RtcChannel::Enqueue(const protocol::Packet &packet, SendPriority priority,
-                         const std::string &stream_id) {
+                         const std::string &to, const std::string &stream_id) {
     std::string buf;
     if (!packet.SerializeToString(&buf)) {
         ERROR_PRINT("(%s) Failed to serialize outgoing packet", label_.c_str());
         return;
     }
     std::string framed =
-        framing_->Encode(reinterpret_cast<const uint8_t *>(buf.data()), buf.size());
+        framing_->Encode(reinterpret_cast<const uint8_t *>(buf.data()), buf.size(), to);
     if (framed.empty()) {
         return;
     }
@@ -153,7 +150,8 @@ void RtcChannel::Enqueue(const protocol::Packet &packet, SendPriority priority,
 }
 
 std::string RtcChannel::SendStreamHeader(const std::string &request_id,
-                                         const std::string &mime_type, size_t total_length) {
+                                         const std::string &mime_type, size_t total_length,
+                                         const std::string &to) {
     auto stream_id = utils::GenerateUuid();
 
     protocol::Packet pkt;
@@ -165,24 +163,24 @@ std::string RtcChannel::SendStreamHeader(const std::string &request_id,
     if (!mime_type.empty()) {
         header->set_mime_type(mime_type);
     }
-    Enqueue(pkt, StreamPriority(request_id), stream_id);
+    Enqueue(pkt, StreamPriority(request_id), to, stream_id);
 
     return stream_id;
 }
 
 void RtcChannel::SendStreamChunk(SendPriority priority, const std::string &stream_id, size_t offset,
-                                 const char *data, size_t size) {
+                                 const char *data, size_t size, const std::string &to) {
     protocol::Packet pkt;
     auto *stream = pkt.mutable_stream();
     stream->set_stream_id(stream_id);
     auto *chunk = stream->mutable_chunk();
     chunk->set_offset(offset);
     chunk->set_data(data, size);
-    Enqueue(pkt, priority, stream_id);
+    Enqueue(pkt, priority, to, stream_id);
 }
 
 void RtcChannel::SendStreamTrailer(SendPriority priority, const std::string &stream_id,
-                                   const std::string &reason) {
+                                   const std::string &reason, const std::string &to) {
     protocol::Packet pkt;
     auto *stream = pkt.mutable_stream();
     stream->set_stream_id(stream_id);
@@ -190,27 +188,27 @@ void RtcChannel::SendStreamTrailer(SendPriority priority, const std::string &str
     if (!reason.empty()) {
         trailer->set_reason(reason);
     }
-    Enqueue(pkt, priority, stream_id);
+    Enqueue(pkt, priority, to, stream_id);
 }
 
 void RtcChannel::SendStream(const std::string &request_id, const std::string &mime_type,
-                            const uint8_t *data, size_t size) {
+                            const uint8_t *data, size_t size, const std::string &to) {
     auto priority = StreamPriority(request_id);
-    auto stream_id = SendStreamHeader(request_id, mime_type, size);
+    auto stream_id = SendStreamHeader(request_id, mime_type, size, to);
 
     size_t offset = 0;
     while (offset < size) {
         auto read_size = std::min(kStreamChunkSize, size - offset);
         SendStreamChunk(priority, stream_id, offset, reinterpret_cast<const char *>(data) + offset,
-                        read_size);
+                        read_size, to);
         offset += read_size;
     }
 
-    SendStreamTrailer(priority, stream_id, "");
+    SendStreamTrailer(priority, stream_id, "", to);
 }
 
 void RtcChannel::SendStream(const std::string &request_id, const std::string &mime_type,
-                            std::ifstream &file) {
+                            std::ifstream &file, const std::string &to) {
     if (!file.is_open()) {
         ERROR_PRINT("SendStream: file is not open, aborting transfer");
         return;
@@ -221,21 +219,27 @@ void RtcChannel::SendStream(const std::string &request_id, const std::string &mi
     file.seekg(0, std::ios::beg);
 
     auto priority = StreamPriority(request_id);
-    auto stream_id = SendStreamHeader(request_id, mime_type, total_size);
+    auto stream_id = SendStreamHeader(request_id, mime_type, total_size, to);
 
     std::vector<char> buffer(kStreamChunkSize);
     size_t offset = 0;
     while (file.read(buffer.data(), kStreamChunkSize) || file.gcount() > 0) {
         size_t read_size = file.gcount();
-        SendStreamChunk(priority, stream_id, offset, buffer.data(), read_size);
+        SendStreamChunk(priority, stream_id, offset, buffer.data(), read_size, to);
         offset += read_size;
     }
 
     if (offset != total_size) {
         ERROR_PRINT("File transfer read %zu of %zu bytes, aborting stream", offset, total_size);
-        SendStreamTrailer(priority, stream_id, "read error");
+        SendStreamTrailer(priority, stream_id, "read error", to);
         return;
     }
 
-    SendStreamTrailer(priority, stream_id, "");
+    SendStreamTrailer(priority, stream_id, "", to);
+}
+
+void RtcChannel::FailStream(const std::string &request_id, const std::string &reason,
+                            const std::string &to) {
+    auto stream_id = SendStreamHeader(request_id, "", 0, to);
+    SendStreamTrailer(StreamPriority(request_id), stream_id, reason, to);
 }

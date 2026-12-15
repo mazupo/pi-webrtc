@@ -45,17 +45,19 @@ constexpr auto kStalledStream = std::chrono::seconds(10);
 std::shared_ptr<IpcChannel> IpcChannel::Create(
     ChannelRole role, webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
     std::unique_ptr<ChannelFraming> framing, std::shared_ptr<SendScheduler> scheduler,
-    std::shared_ptr<EndpointRegistry> endpoints) {
+    std::shared_ptr<EndpointRegistry> endpoints, RequestFunc on_request) {
     return std::make_shared<IpcChannel>(role, std::move(data_channel), std::move(framing),
-                                        std::move(scheduler), std::move(endpoints));
+                                        std::move(scheduler), std::move(endpoints),
+                                        std::move(on_request));
 }
 
 IpcChannel::IpcChannel(ChannelRole role,
                        webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
                        std::unique_ptr<ChannelFraming> framing,
                        std::shared_ptr<SendScheduler> scheduler,
-                       std::shared_ptr<EndpointRegistry> endpoints)
-    : RtcChannel(role, std::move(data_channel), std::move(framing), std::move(scheduler)),
+                       std::shared_ptr<EndpointRegistry> endpoints, RequestFunc on_request)
+    : RtcChannel(role, std::move(data_channel), std::move(framing), std::move(scheduler),
+                 std::move(on_request)),
       endpoints_(std::move(endpoints)) {
     if (endpoints_ && IsOutboundSink()) {
         endpoints_->RegisterMessageCallback(id(), [this](const std::string &msg) {

@@ -34,7 +34,6 @@ struct CloudflareConfig {
     std::string api_key = "";
     std::vector<std::string> rooms;
     std::string uid = "";
-    bool enable_ipc = false;
     bool no_audio = false;
 };
 

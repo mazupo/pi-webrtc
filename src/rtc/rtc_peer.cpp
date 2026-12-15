@@ -58,9 +58,12 @@ void RtcPeer::ArmConnectDeadline() {
 }
 
 void RtcPeer::Terminate() {
+    // The destructor calls it again.
+    if (is_terminating_.exchange(true)) {
+        return;
+    }
     is_connected_.store(false);
     is_expired_.store(true);
-    is_terminating_.store(true);
 
     if (connect_deadline_safety_) {
         connect_deadline_safety_->SetNotAlive();
@@ -79,6 +82,11 @@ void RtcPeer::Terminate() {
 
     TerminateChannels();
     scheduler_->Stop();
+    answer_peer_ = nullptr;
+    // An MQTT peer has one viewer. SFU services report who left themselves.
+    if (backend_ == SignalingBackend::Mqtt && request_sink_) {
+        request_sink_->OnAskerGone(id_);
+    }
 }
 
 std::string RtcPeer::id() const { return id_; }
@@ -110,6 +118,26 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> RtcPeer::GetPeer() {
 
 void RtcPeer::SetEndpointRegistry(std::shared_ptr<EndpointRegistry> registry) {
     endpoint_registry_ = std::move(registry);
+}
+
+SignalingBackend RtcPeer::backend() const { return backend_; }
+
+void RtcPeer::SetRequestSink(RequestSink *sink) { request_sink_ = sink; }
+
+void RtcPeer::AnswerThrough(webrtc::scoped_refptr<RtcPeer> peer) { answer_peer_ = std::move(peer); }
+
+void RtcPeer::SetAsker(const std::string &asker) {
+    {
+        std::lock_guard<std::mutex> lock(asker_mutex_);
+        if (asker_ == asker) {
+            return;
+        }
+        asker_ = asker;
+    }
+    // The next controller pulls the same reply.
+    if (auto reply = GetChannel(ChannelRole::Reply)) {
+        scheduler_->DropQueued(reply.get());
+    }
 }
 
 // Fires once on the signaling thread, after the callback that expired the peer returns.
@@ -172,18 +200,24 @@ RtcPeer::AddChannel(ChannelRole role, webrtc::scoped_refptr<webrtc::DataChannelI
         }
     })();
 
+    // Requests come only on _reliable.
+    RtcChannel::RequestFunc on_request;
+    if (role == ChannelRole::Reliable) {
+        on_request = [this](const protocol::Packet &packet, const std::string &remote_id) {
+            HandleRequest(packet, remote_id);
+        };
+    }
+
     std::shared_ptr<RtcChannel> channel;
     switch (role) {
-        case ChannelRole::Command:
-            channel = CommandChannel::Create(std::move(dc), std::move(framing), scheduler_);
-            break;
-        case ChannelRole::Stream:
-            channel = StreamChannel::Create(std::move(dc), std::move(framing), scheduler_);
-            break;
         case ChannelRole::Lossy:
         case ChannelRole::Reliable:
             channel = IpcChannel::Create(role, std::move(dc), std::move(framing), scheduler_,
-                                         endpoint_registry_);
+                                         endpoint_registry_, std::move(on_request));
+            break;
+        case ChannelRole::Reply:
+            channel =
+                std::make_shared<RtcChannel>(role, std::move(dc), std::move(framing), scheduler_);
             break;
     }
 
@@ -199,39 +233,47 @@ RtcPeer::AddChannel(ChannelRole role, webrtc::scoped_refptr<webrtc::DataChannelI
     DEBUG_PRINT("The %s data channel is established successfully.",
                 std::string(RoleLabel(role)).c_str());
 
-    if (role == ChannelRole::Command) {
-        auto command = std::static_pointer_cast<CommandChannel>(channel);
-        command->RegisterHandler(
-            protocol::Request::kDisconnect, [this](const CommandChannel::Context &ctx) {
-                DEBUG_PRINT("Received DISCONNECT command. Closing peer connection.");
-                if (peer_connection_) {
-                    peer_connection_->Close();
-                }
-                const auto &request = ctx.request.disconnect();
-                DEBUG_PRINT(
-                    "Reason: %s",
-                    protocol::DisconnectRequest_DisconnectReason_Name(request.reason()).c_str());
-            });
-    }
-
-    // Either channel may arrive first, so link them whenever both are present.
-    auto command = GetCommandChannel();
-    auto stream = GetChannel(ChannelRole::Stream);
-    if (command && stream) {
-        command->SetStreamChannel(std::static_pointer_cast<StreamChannel>(stream));
-    }
-
     return channel;
+}
+
+void RtcPeer::HandleRequest(const protocol::Packet &packet, const std::string &remote_id) {
+    const auto &request = packet.request();
+    if (request.has_disconnect()) {
+        // Over an SFU it would close the device's own connection.
+        if (!is_sfu_peer() && peer_connection_) {
+            DEBUG_PRINT(
+                "Received DISCONNECT (%s). Closing peer connection.",
+                protocol::DisconnectRequest_DisconnectReason_Name(request.disconnect().reason())
+                    .c_str());
+            peer_connection_->Close();
+        }
+        return;
+    }
+    if (!request_sink_) {
+        return;
+    }
+    auto asker = remote_id;
+    if (backend_ == SignalingBackend::Cloudflare) {
+        std::lock_guard<std::mutex> lock(asker_mutex_);
+        if (asker_.empty()) {
+            DEBUG_PRINT("Dropped a request: no viewer controls the device.");
+            return;
+        }
+        asker = asker_;
+    }
+    // Only the asker gets the answer: LiveKit addresses it, and only the Cloudflare controller
+    // pulls reply.
+    RtcPeer *peer = answer_peer_ ? answer_peer_.get() : this;
+    auto channel = peer->GetChannel(
+        backend_ == SignalingBackend::Cloudflare ? ChannelRole::Reply : ChannelRole::Reliable);
+    auto to = backend_ == SignalingBackend::LiveKit ? remote_id : std::string();
+    request_sink_->OnRequest(request, Answer(channel, packet.request_id(), asker, to));
 }
 
 std::shared_ptr<RtcChannel> RtcPeer::GetChannel(ChannelRole role) const {
     std::lock_guard<std::mutex> lock(channels_mutex_);
     auto it = channels_.find(role);
     return it == channels_.end() ? nullptr : it->second;
-}
-
-std::shared_ptr<CommandChannel> RtcPeer::GetCommandChannel() const {
-    return std::static_pointer_cast<CommandChannel>(GetChannel(ChannelRole::Command));
 }
 
 void RtcPeer::TerminateChannels() {

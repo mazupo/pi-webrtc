@@ -24,12 +24,9 @@
 #include "capturer/rtsp_capturer.h"
 #include "capturer/v4l2_capturer.h"
 #include "codecs/encoder_factory.h"
-#include "codecs/jpeg/libjpeg_encoder.h"
 #include "common/logging.h"
-#include "common/utils.h"
 #include "ipc/gamepad_endpoint.h"
 #include "ipc/ipc_endpoint.h"
-#include "recorder/media_query.h"
 #include "track/hw_scale_track_source.h"
 
 std::shared_ptr<Conductor> Conductor::Create(AppConfig args) {
@@ -37,6 +34,7 @@ std::shared_ptr<Conductor> Conductor::Create(AppConfig args) {
     ptr->InitializePeerConnectionFactory();
     ptr->InitializeTracks();
     ptr->InitializeEndpointRegistry();
+    ptr->InitializeRequestHandler();
     return ptr;
 }
 
@@ -44,6 +42,8 @@ Conductor::Conductor(AppConfig args)
     : args(args) {}
 
 Conductor::~Conductor() {
+    // First, so no request runs while the rest shuts down.
+    request_handler_ = nullptr;
     if (endpoint_registry_) {
         endpoint_registry_->StopAll();
     }
@@ -245,6 +245,7 @@ webrtc::scoped_refptr<RtcPeer> Conductor::CreatePeerConnection(PeerConfig config
 
     peer->SetPeer(result.MoveValue());
     peer->SetEndpointRegistry(endpoint_registry_); // null unless --enable-ipc
+    peer->SetRequestSink(request_handler_.get());
     ApplyBitrateSettings(peer->GetPeer());
 
     if (!config.no_data_channels) {
@@ -268,246 +269,26 @@ std::optional<std::string> Conductor::ResolveWebrtcAlias(const std::string &requ
     return std::nullopt;
 }
 
+RequestSink *Conductor::GetRequestSink() const { return request_handler_.get(); }
+
+void Conductor::SetOnDemandRecorder(std::shared_ptr<RecorderManager> recorder) {
+    request_handler_->SetOnDemandRecorder(std::move(recorder));
+}
+
 void Conductor::InitializeDataChannels(webrtc::scoped_refptr<RtcPeer> peer) {
     if (peer->is_sfu_peer() && !peer->is_publisher()) {
         // A LiveKit subscriber peer opens via onDataChannel.
         return;
     }
 
-    if (!peer->is_sfu_peer()) {
-        peer->CreateDataChannel(ChannelRole::Command);
-        peer->CreateDataChannel(ChannelRole::Stream);
-        RegisterCommandHandlers(peer);
-    }
-
-    if (args.enable_ipc) {
-        peer->CreateDataChannel(ChannelRole::Lossy);
-        peer->CreateDataChannel(ChannelRole::Reliable);
-    }
+    // Requests use _reliable, so it opens even without IPC.
+    peer->CreateDataChannel(ChannelRole::Lossy);
+    peer->CreateDataChannel(ChannelRole::Reliable);
 }
 
-void Conductor::RegisterCommandHandlers(webrtc::scoped_refptr<RtcPeer> peer) {
-    auto command = peer->GetCommandChannel();
-    if (!command) {
-        return;
-    }
-
-    using Context = CommandChannel::Context;
-    command->RegisterHandler(protocol::Request::kTakeSnapshot, [this](const Context &ctx) {
-        TakeSnapshot(ctx);
-    });
-    command->RegisterHandler(protocol::Request::kQueryFile, [this](const Context &ctx) {
-        QueryFile(ctx);
-    });
-    command->RegisterHandler(protocol::Request::kTransferFile, [this](const Context &ctx) {
-        TransferFile(ctx);
-    });
-    command->RegisterHandler(protocol::Request::kControlCamera, [this](const Context &ctx) {
-        ControlCamera(ctx);
-    });
-    command->RegisterHandler(protocol::Request::kStartRecording, [this](const Context &ctx) {
-        StartRecording(ctx);
-    });
-    command->RegisterHandler(protocol::Request::kStopRecording, [this](const Context &ctx) {
-        StopRecording(ctx);
-    });
-
-    command->OnClosed([this]() {
-        auto recorder = ondemand_recorder_.lock();
-        if (recorder && recorder->is_recording()) {
-            DEBUG_PRINT("Peer disconnected: Auto-stop on-demand recording when peer disconnects "
-                        "(kFailed / kClosed)");
-            recorder->Stop();
-        }
-    });
-}
-
-void Conductor::TakeSnapshot(const CommandChannel::Context &ctx) {
-    if (!ctx.stream) {
-        ERROR_PRINT("Snapshot requested on a peer without a stream channel.");
-        return;
-    }
-
-    try {
-        if (!video_capture_source_) {
-            ERROR_PRINT("No camera available for snapshot");
-            return;
-        }
-        auto quality = std::clamp(ctx.request.take_snapshot().quality(), 0u, 100u);
-
-        auto i420buff = video_capture_source_->GetI420Frame(args.live_stream_idx);
-        if (!i420buff) {
-            ERROR_PRINT("No frame yet for a snapshot.");
-            return;
-        }
-        auto jpg_buffer = libjpeg_encoder::ConvertYuvToJpeg(
-            i420buff->DataY(), video_capture_source_->width(args.live_stream_idx),
-            video_capture_source_->height(args.live_stream_idx), quality);
-        ctx.stream->Send(ctx.request_id, std::move(jpg_buffer));
-    } catch (const std::exception &e) {
-        ERROR_PRINT("%s", e.what());
-    }
-}
-
-void Conductor::QueryFile(const CommandChannel::Context &ctx) {
-    if (!ctx.stream) {
-        ERROR_PRINT("File query requested on a peer without a stream channel.");
-        return;
-    }
-
-    if (!ctx.request.has_query_file()) {
-        ERROR_PRINT("Invalid metadata request");
-        return;
-    }
-
-    if (args.recorder.path.empty()) {
-        ERROR_PRINT("Recording path is not set, unable to query files.");
-        return;
-    }
-
-    auto req = ctx.request.query_file();
-    auto type = req.type();
-    const bool is_timelapse = (req.mode() == protocol::VideoMode::TIMELAPSE);
-    const std::string &parameter = req.parameter();
-    auto search_dir = is_timelapse ? args.recorder.path + "timelapse" : args.recorder.path;
-
-    DEBUG_PRINT("Received query request: mode=%s, type=%d, param=%s",
-                (is_timelapse ? "TIMELAPSE" : "RECORDING"), req.type(), parameter.c_str());
-
-    if (type == protocol::QueryFileType::LATEST_FILE || parameter.empty()) {
-        auto path = media_query::FindLatestCompleteFile(search_dir, ".mp4");
-        DEBUG_PRINT("LATEST: %s", path.c_str());
-        ResponseQueryFile(ctx, path, req.mode());
-    } else if (type == protocol::QueryFileType::BEFORE_FILE) {
-        auto paths = media_query::FindOlderFiles(search_dir, parameter, 8);
-        if (!paths.empty()) {
-            for (auto &path : paths) {
-                DEBUG_PRINT("OLDER: %s", path.c_str());
-                ResponseQueryFile(ctx, path, req.mode());
-            }
-            return;
-        }
-        ResponseQueryFile(ctx, "", req.mode());
-    } else if (type == protocol::QueryFileType::BEFORE_TIME) {
-        auto path = media_query::FindFilesFromDatetime(search_dir, parameter);
-        DEBUG_PRINT("TIME_MATCH: %s", path.c_str());
-        ResponseQueryFile(ctx, path, req.mode());
-    }
-}
-
-void Conductor::ResponseQueryFile(const CommandChannel::Context &ctx, const std::string &path,
-                                  const protocol::VideoMode mode) {
-
-    protocol::QueryFileResponse resp = {};
-
-    resp.set_mode(mode);
-    if (!path.empty()) {
-        auto *file = resp.add_files();
-        file->set_filepath(path);
-        file->set_duration_sec(media_query::GetVideoDuration(path));
-
-        std::string base64_data = media_query::GetThumbnailBase64(path);
-        if (!base64_data.empty()) {
-            file->set_thumbnail("data:image/jpeg;base64," + base64_data);
-        }
-    }
-
-    ctx.stream->Send(ctx.request_id, resp);
-}
-
-void Conductor::TransferFile(const CommandChannel::Context &ctx) {
-    if (!ctx.stream) {
-        ERROR_PRINT("File transfer requested on a peer without a stream channel.");
-        return;
-    }
-
-    if (args.recorder.path.empty()) {
-        return;
-    }
-
-    if (!ctx.request.has_transfer_file()) {
-        ERROR_PRINT("Invalid file transfer request");
-        return;
-    }
-
-    const std::string &requested = ctx.request.transfer_file().filepath();
-    auto path = utils::FileInside(requested, {args.recorder.path, args.record_ondemand_path});
-    if (path.empty()) {
-        ERROR_PRINT("Refusing to send %s: not a file in the recording folders.", requested.c_str());
-        return;
-    }
-
-    try {
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
-        if (!file.is_open()) {
-            ERROR_PRINT("Unable to open file: %s", path.c_str());
-            return;
-        }
-        ctx.stream->Send(ctx.request_id, file);
-        DEBUG_PRINT("Sent Video: %s", path.c_str());
-    } catch (const std::exception &e) {
-        ERROR_PRINT("%s", e.what());
-    }
-}
-
-void Conductor::ControlCamera(const CommandChannel::Context &ctx) {
-    if (!ctx.request.has_control_camera()) {
-        ERROR_PRINT("Invalid camera control request");
-        return;
-    }
-
-    const auto &req = ctx.request.control_camera();
-    int key = req.id();
-    int value = req.value();
-    DEBUG_PRINT("parse meta cmd message => %d, %d", key, value);
-
-    try {
-        if (!video_capture_source_) {
-            throw std::runtime_error("No camera available.");
-        }
-        if (!video_capture_source_->SetControls(key, value)) {
-            ERROR_PRINT("Failed to set key: %d to value: %d", key, value);
-        }
-    } catch (const std::exception &e) {
-        ERROR_PRINT("%s", e.what());
-    }
-}
-
-void Conductor::SetOnDemandRecorder(std::shared_ptr<RecorderManager> recorder) {
-    ondemand_recorder_ = recorder;
-}
-
-void Conductor::StartRecording(const CommandChannel::Context &ctx) {
-    auto recorder = ondemand_recorder_.lock();
-    if (!recorder) {
-        ERROR_PRINT("On-demand recorder is not set.");
-        return;
-    }
-    recorder->Start();
-    DEBUG_PRINT("On-demand recording started.");
-
-    protocol::Response resp;
-    auto *recording = resp.mutable_recording();
-    recording->set_is_recording(true);
-    recording->set_filepath(recorder->current_filepath());
-    ctx.command->Send(ctx.request_id, resp);
-}
-
-void Conductor::StopRecording(const CommandChannel::Context &ctx) {
-    auto recorder = ondemand_recorder_.lock();
-    if (!recorder) {
-        ERROR_PRINT("On-demand recorder is not set.");
-        return;
-    }
-    const std::string filepath = recorder->current_filepath();
-    recorder->Stop();
-    DEBUG_PRINT("On-demand recording stopped.");
-
-    protocol::Response resp;
-    auto *recording = resp.mutable_recording();
-    recording->set_is_recording(false);
-    recording->set_filepath(filepath);
-    ctx.command->Send(ctx.request_id, resp);
+void Conductor::InitializeRequestHandler() {
+    request_handler_ = RequestHandler::Create(video_capture_source_, args.live_stream_idx,
+                                              args.recorder.path, args.record_ondemand_path);
 }
 
 void Conductor::InitializePeerConnectionFactory() {

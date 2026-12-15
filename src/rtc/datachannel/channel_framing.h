@@ -12,8 +12,9 @@ class ChannelFraming {
   public:
     virtual ~ChannelFraming() = default;
 
-    // Returns the bytes to put on the wire, or an empty string to drop the message.
-    virtual std::string Encode(const uint8_t *data, size_t size) = 0;
+    // Returns the bytes to put on the wire, or an empty string to drop the message. `to` is
+    // the one client to send to, if the backend can.
+    virtual std::string Encode(const uint8_t *data, size_t size, const std::string &to) = 0;
     // Returns false when the buffer holds nothing this channel should act on.
     // `remote_id` is who sent it: the peer, or the LiveKit participant.
     virtual bool Decode(const webrtc::DataBuffer &buffer, std::string *out,
@@ -29,7 +30,7 @@ class PlainFraming : public ChannelFraming {
 
     explicit PlainFraming(std::string remote_id);
 
-    std::string Encode(const uint8_t *data, size_t size) override;
+    std::string Encode(const uint8_t *data, size_t size, const std::string &to) override;
     bool Decode(const webrtc::DataBuffer &buffer, std::string *out,
                 std::string *remote_id) override;
 
@@ -46,7 +47,7 @@ class LiveKitFraming : public ChannelFraming {
 
     explicit LiveKitFraming(std::string topic = "ipc_topic");
 
-    std::string Encode(const uint8_t *data, size_t size) override;
+    std::string Encode(const uint8_t *data, size_t size, const std::string &to) override;
     bool Decode(const webrtc::DataBuffer &buffer, std::string *out,
                 std::string *remote_id) override;
 

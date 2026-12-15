@@ -272,8 +272,24 @@ void LiveKitService::OnMessage(const std::string &req) {
         pub_peer_->SetRemoteSdp(message, "answer");
     } else if (action == "trickle") {
         OnRemoteIce(message);
+    } else if (action == "participant") {
+        OnParticipants(message);
     } else if (action == "leave") {
         Disconnect();
+    }
+}
+
+// Stops what the viewers who left had started.
+void LiveKitService::OnParticipants(const std::string &message) {
+    auto *sink = peer_factory_ ? peer_factory_->GetRequestSink() : nullptr;
+    auto participants = nlohmann::json::parse(message, nullptr, false);
+    if (!sink || !participants.is_array()) {
+        return;
+    }
+    for (const auto &participant : participants) {
+        if (participant.is_object() && participant.value("state", "") == "DISCONNECTED") {
+            sink->OnAskerGone(participant.value("id", ""));
+        }
     }
 }
 

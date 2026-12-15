@@ -14,10 +14,9 @@
 
 #include "common/logging.h"
 #include "ipc/unix_socket_server.h"
-#include "rtc/datachannel/command_channel.h"
 #include "rtc/datachannel/ipc_channel.h"
+#include "rtc/datachannel/request_sink.h"
 #include "rtc/datachannel/rtc_channel.h"
-#include "rtc/datachannel/stream_channel.h"
 
 // Which signaling backend a peer belongs to. Everything that varies between backends is
 // derived from this one value, so adding a backend is a change in one place.
@@ -127,7 +126,15 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     std::shared_ptr<RtcChannel> CreateDataChannel(ChannelRole role,
                                                   std::optional<int> id = std::nullopt);
     std::shared_ptr<RtcChannel> GetChannel(ChannelRole role) const;
-    std::shared_ptr<CommandChannel> GetCommandChannel() const;
+    SignalingBackend backend() const;
+    // Set before any channel opens. Gets every request but disconnect.
+    void SetRequestSink(RequestSink *sink);
+    // Answers on `peer`'s channels: LiveKit gets requests on one connection and answers on the
+    // other.
+    void AnswerThrough(webrtc::scoped_refptr<RtcPeer> peer);
+    // Cloudflare: the controller, who all requests come from. While it is empty, requests are
+    // dropped. A new one drops the answers still waiting on reply.
+    void SetAsker(const std::string &asker);
     bool RestartIce(std::string ice_ufrag, std::string ice_pwd);
 
     // SignalingMessageObserver implementation.
@@ -161,6 +168,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     std::shared_ptr<RtcChannel> AddChannel(ChannelRole role,
                                            webrtc::scoped_refptr<webrtc::DataChannelInterface> dc);
     void TerminateChannels();
+    void HandleRequest(const protocol::Packet &packet, const std::string &remote_id);
 
     struct PendingIceCandidate {
         std::string sdp_mid;
@@ -194,6 +202,10 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     mutable std::mutex channels_mutex_;
     std::map<ChannelRole, std::shared_ptr<RtcChannel>> channels_;
     std::shared_ptr<SendScheduler> scheduler_ = std::make_shared<SendScheduler>();
+    RequestSink *request_sink_ = nullptr;
+    webrtc::scoped_refptr<RtcPeer> answer_peer_;
+    std::mutex asker_mutex_;
+    std::string asker_;
     webrtc::scoped_refptr<webrtc::PeerConnectionInterface> peer_connection_;
     webrtc::VideoSinkInterface<webrtc::VideoFrame> *custom_video_sink_;
 };

@@ -58,6 +58,8 @@ class CloudflareService : public SignalingService,
     // Callbacks of an older connection or PeerConnection compare these and return.
     uint64_t connection_ = 0;
     uint64_t publication_ = 0;
+    // The viewer in control, as room/viewer_id, or empty.
+    std::string controller_;
 
     // connection to the worker
     void StartConnection();

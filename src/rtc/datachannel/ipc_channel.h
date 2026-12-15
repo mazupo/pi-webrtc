@@ -25,11 +25,11 @@ class IpcChannel : public RtcChannel {
     static std::shared_ptr<IpcChannel>
     Create(ChannelRole role, webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
            std::unique_ptr<ChannelFraming> framing, std::shared_ptr<SendScheduler> scheduler,
-           std::shared_ptr<EndpointRegistry> endpoints);
+           std::shared_ptr<EndpointRegistry> endpoints, RequestFunc on_request = nullptr);
 
     IpcChannel(ChannelRole role, webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
                std::unique_ptr<ChannelFraming> framing, std::shared_ptr<SendScheduler> scheduler,
-               std::shared_ptr<EndpointRegistry> endpoints);
+               std::shared_ptr<EndpointRegistry> endpoints, RequestFunc on_request = nullptr);
     ~IpcChannel() override;
 
   protected:

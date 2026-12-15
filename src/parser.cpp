@@ -654,7 +654,6 @@ void Parser::CopySharedOptions(AppConfig &args) {
     args.livekit.enable_ipc = args.enable_ipc;
     args.livekit.no_audio = args.no_audio;
     args.cloudflare.uid = args.uid;
-    args.cloudflare.enable_ipc = args.enable_ipc;
     args.cloudflare.no_audio = args.no_audio;
 }
 

@@ -391,6 +391,28 @@ void TestQueued() {
     scheduler.Stop();
 }
 
+void TestDropQueued() {
+    std::cout << "9. DropQueued" << std::endl;
+    Log log;
+    SendScheduler scheduler;
+    auto blocker = Block(scheduler, log);
+    auto reply = AddSink(scheduler, log);
+    auto other = AddSink(scheduler, log);
+
+    scheduler.Enqueue(reply.get(), SendPriority::High, Message("r1"));
+    scheduler.Enqueue(reply.get(), SendPriority::Low, Message("r2", 100), "s");
+    scheduler.Enqueue(other.get(), SendPriority::Low, Message("o1"), "t");
+    scheduler.DropQueued(reply.get());
+    Check(scheduler.Queued(reply.get()) == 0, "clears its count");
+
+    scheduler.Enqueue(reply.get(), SendPriority::Low, Message("r3"), "s");
+    Release(scheduler, blocker);
+    WaitForWrites(log, 3);
+    std::this_thread::sleep_for(20ms);
+    Check(log.Tags() == "F o1 r3", "drops only what waited, and keeps the sink: " + log.Tags());
+    scheduler.Stop();
+}
+
 } // namespace
 
 int main() {
@@ -402,6 +424,7 @@ int main() {
     TestRemoveWaitsForUse();
     TestStop();
     TestQueued();
+    TestDropQueued();
 
     std::cout << (g_failures ? "FAILED: " + std::to_string(g_failures) : "all passed") << std::endl;
     return g_failures ? 1 : 0;
