@@ -31,10 +31,11 @@ class CommandChannel : public RtcChannel {
 
     static std::shared_ptr<CommandChannel>
     Create(webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
-           std::unique_ptr<ChannelFraming> framing);
+           std::unique_ptr<ChannelFraming> framing, std::shared_ptr<SendScheduler> scheduler);
 
     CommandChannel(webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel,
-                   std::unique_ptr<ChannelFraming> framing);
+                   std::unique_ptr<ChannelFraming> framing,
+                   std::shared_ptr<SendScheduler> scheduler);
 
     // The channel bulk answers go out on. Weak: both live in the peer's map, and neither
     // should keep the other alive.

@@ -193,6 +193,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     std::shared_ptr<EndpointRegistry> endpoint_registry_;
     mutable std::mutex channels_mutex_;
     std::map<ChannelRole, std::shared_ptr<RtcChannel>> channels_;
+    std::shared_ptr<SendScheduler> scheduler_ = std::make_shared<SendScheduler>();
     webrtc::scoped_refptr<webrtc::PeerConnectionInterface> peer_connection_;
     webrtc::VideoSinkInterface<webrtc::VideoFrame> *custom_video_sink_;
 };
