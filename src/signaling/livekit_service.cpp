@@ -258,6 +258,10 @@ void LiveKitService::OnMessage(const std::string &req) {
                 Write("trickleSubscriber", candidate);
             });
         }
+        // Answers go out on the publisher, wherever the request came in.
+        if (sub_peer_ && pub_peer_) {
+            sub_peer_->AnswerThrough(pub_peer_);
+        }
 
         Write("addVideoTrack", config_.uid);
         if (!config_.no_audio) {
