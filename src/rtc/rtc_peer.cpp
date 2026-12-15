@@ -2,6 +2,7 @@
 #include "common/utils.h"
 
 #include <regex>
+#include <utility>
 
 #include <rtc_base/thread.h>
 
@@ -185,9 +186,14 @@ RtcPeer::AddChannel(ChannelRole role, webrtc::scoped_refptr<webrtc::DataChannelI
             break;
     }
 
+    std::shared_ptr<RtcChannel> replaced;
     {
         std::lock_guard<std::mutex> lock(channels_mutex_);
-        channels_[role] = channel;
+        replaced = std::exchange(channels_[role], channel);
+    }
+    // Stop the old channel with the same label, so it no longer calls us.
+    if (replaced) {
+        replaced->Terminate();
     }
     DEBUG_PRINT("The %s data channel is established successfully.",
                 std::string(RoleLabel(role)).c_str());
