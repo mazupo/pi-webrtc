@@ -364,7 +364,7 @@ void CloudflareService::OnError(const protocol::SignalError &error) {
                 protocol::ErrorCode_Name(error.code()).c_str(), where.c_str(),
                 error.message().c_str());
 
-    // NO_DATA_CHANNELS comes after the answer: the video still goes out, only IPC is missing.
+    // NO_DATA_CHANNELS comes after the answer: the video still goes out, with no data channels.
     if (error.request() != "offer" || error.code() == protocol::ERROR_CODE_NO_DATA_CHANNELS) {
         return;
     }
@@ -388,7 +388,7 @@ void CloudflareService::OnChannels(const protocol::DeviceChannels &channels) {
     }
     for (const auto &channel : channels.channels()) {
         auto role = RoleFromLabel(channel.label());
-        if (role != ChannelRole::Lossy && role != ChannelRole::Reliable) {
+        if (!role) {
             continue;
         }
         // A reconnect sends the same channels again.
@@ -396,15 +396,30 @@ void CloudflareService::OnChannels(const protocol::DeviceChannels &channels) {
             peer_->CreateDataChannel(*role, static_cast<int>(channel.id()));
         }
     }
-    INFO_PRINT("Opened the IPC data channels (generation %u).", generation_);
+    INFO_PRINT("Opened the data channels (generation %u).", generation_);
 }
 
 void CloudflareService::OnControl(const protocol::ControlChanged &control) {
+    std::string controller;
     if (control.has_controller()) {
         INFO_PRINT("Cloudflare viewer %s/%s controls this device.",
                    control.controller().room().c_str(), control.controller().viewer_id().c_str());
+        controller = control.controller().room() + "/" + control.controller().viewer_id();
     } else {
         INFO_PRINT("No Cloudflare viewer controls this device.");
+    }
+    // The worker repeats it on reconnect, so only a change counts.
+    if (controller == controller_) {
+        return;
+    }
+    auto previous = std::exchange(controller_, controller);
+    if (peer_) {
+        peer_->SetAsker(controller_);
+    }
+    // Only the controller may ask, so losing control is leaving.
+    auto *sink = peer_factory_ ? peer_factory_->GetRequestSink() : nullptr;
+    if (sink && !previous.empty()) {
+        sink->OnAskerGone(previous);
     }
 }
 
@@ -448,17 +463,16 @@ void CloudflareService::StartPublishing() {
         RetryPublishing("could not create the PeerConnection", kPublishRetrySec);
         return;
     }
+    peer_->SetAsker(controller_);
 
-    if (config_.enable_ipc) {
-        // Any channel puts an m=application section in the offer. The worker sends the ids of
-        // _lossy and _reliable after the answer.
-        webrtc::DataChannelInit init;
-        init.negotiated = true;
-        init.id = 0;
-        auto result = peer_->GetPeer()->CreateDataChannelOrError("server-events", &init);
-        if (!result.ok()) {
-            ERROR_PRINT("Could not add data channels to the offer: %s", result.error().message());
-        }
+    // Any channel puts an m=application section in the offer. The worker sends the ids of
+    // _lossy, _reliable and reply after the answer.
+    webrtc::DataChannelInit init;
+    init.negotiated = true;
+    init.id = 0;
+    auto result = peer_->GetPeer()->CreateDataChannelOrError("server-events", &init);
+    if (!result.ok()) {
+        ERROR_PRINT("Could not add data channels to the offer: %s", result.error().message());
     }
 
     RtcPeer *raw_peer = peer_.get();
@@ -506,7 +520,7 @@ void CloudflareService::StartPublishing() {
                 self->RetryPublishing("the offer has no tracks", kPublishRetrySec);
                 return;
             }
-            request.mutable_offer()->set_data_channels(self->config_.enable_ipc);
+            request.mutable_offer()->set_data_channels(true);
             // With --no-audio there is nothing to play them on.
             request.mutable_offer()->set_voices(!self->config_.no_audio);
             if (self->Send(request)) {

@@ -43,6 +43,8 @@ class SendScheduler {
     void OnSent(const SendSink *sink, uint64_t bytes);
     // Low bytes still waiting for the sink.
     uint64_t Queued(const SendSink *sink);
+    // Drops what still waits for the sink. The sink stays.
+    void DropQueued(const SendSink *sink);
     // Drops the sink and its queue, and waits until it is not in use. Call it before freeing
     // the sink.
     void RemoveSink(const SendSink *sink);

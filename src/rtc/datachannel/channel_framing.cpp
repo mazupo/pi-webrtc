@@ -7,7 +7,7 @@
 PlainFraming::PlainFraming(std::string remote_id)
     : remote_id_(std::move(remote_id)) {}
 
-std::string PlainFraming::Encode(const uint8_t *data, size_t size) {
+std::string PlainFraming::Encode(const uint8_t *data, size_t size, const std::string &to) {
     return std::string(reinterpret_cast<const char *>(data), size);
 }
 
@@ -21,11 +21,14 @@ bool PlainFraming::Decode(const webrtc::DataBuffer &buffer, std::string *out,
 LiveKitFraming::LiveKitFraming(std::string topic)
     : topic_(std::move(topic)) {}
 
-std::string LiveKitFraming::Encode(const uint8_t *data, size_t size) {
+std::string LiveKitFraming::Encode(const uint8_t *data, size_t size, const std::string &to) {
     livekit::DataPacket packet;
     auto *user = packet.mutable_user();
     user->set_payload(data, size);
     user->set_topic(topic_);
+    if (!to.empty()) {
+        packet.add_destination_identities(to);
+    }
 
     std::string serialized;
     if (!packet.SerializeToString(&serialized)) {

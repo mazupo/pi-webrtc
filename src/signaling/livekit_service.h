@@ -62,6 +62,7 @@ class LiveKitService : public SignalingService {
     void OnHandshake(websocket::stream<ssl::stream<tcp::socket>> &ws);
     void OnMessage(const std::string &req);
     void OnRemoteIce(const std::string &message);
+    void OnParticipants(const std::string &message);
     void ScheduleNextPing();
     void Read();
     void Write(const std::string &action, const std::string &message);

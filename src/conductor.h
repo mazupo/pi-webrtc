@@ -12,7 +12,7 @@
 #include "capturer/video_capturer.h"
 #include "config.h"
 #include "ipc/endpoint_registry.h"
-#include "recorder/recorder_manager.h"
+#include "request_handler.h"
 #include "rtc/audio_device_bridge.h"
 #include "rtc/peer_factory.h"
 #include "rtc/rtc_peer.h"
@@ -30,6 +30,7 @@ class Conductor : public PeerFactory {
     std::shared_ptr<AudioCapturer> AudioSource() const;
     std::shared_ptr<VideoCapturer> VideoSource() const;
     void EnsureTracksAdded(webrtc::scoped_refptr<RtcPeer> peer) override;
+    RequestSink *GetRequestSink() const override;
     void SetOnDemandRecorder(std::shared_ptr<RecorderManager> recorder);
 
   private:
@@ -38,20 +39,12 @@ class Conductor : public PeerFactory {
     void InitializePeerConnectionFactory();
     void InitializeTracks();
     void InitializeEndpointRegistry();
+    void InitializeRequestHandler();
     void InitializeDataChannels(webrtc::scoped_refptr<RtcPeer> peer);
-    void RegisterCommandHandlers(webrtc::scoped_refptr<RtcPeer> peer);
 
     void
     ApplyBitrateSettings(webrtc::scoped_refptr<webrtc::PeerConnectionInterface> peer_connection);
     void AddTracks(webrtc::scoped_refptr<RtcPeer> peer);
-    void TakeSnapshot(const CommandChannel::Context &ctx);
-    void QueryFile(const CommandChannel::Context &ctx);
-    void TransferFile(const CommandChannel::Context &ctx);
-    void ControlCamera(const CommandChannel::Context &ctx);
-    void ResponseQueryFile(const CommandChannel::Context &ctx, const std::string &path,
-                           const protocol::VideoMode mode);
-    void StartRecording(const CommandChannel::Context &ctx);
-    void StopRecording(const CommandChannel::Context &ctx);
 
     std::unique_ptr<webrtc::Thread> network_thread_;
     std::unique_ptr<webrtc::Thread> worker_thread_;
@@ -67,7 +60,7 @@ class Conductor : public PeerFactory {
     webrtc::scoped_refptr<ScaleTrackSource> video_track_source_;
 
     std::shared_ptr<EndpointRegistry> endpoint_registry_;
-    std::weak_ptr<RecorderManager> ondemand_recorder_;
+    std::unique_ptr<RequestHandler> request_handler_;
 };
 
 #endif // CONDUCTOR_H_

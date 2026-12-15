@@ -63,6 +63,11 @@ uint64_t SendScheduler::Queued(const SendSink *sink) {
     return it == sinks_.end() ? 0 : it->second.queued;
 }
 
+void SendScheduler::DropQueued(const SendSink *sink) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    DropItems(sink);
+}
+
 void SendScheduler::RemoveSink(const SendSink *sink) {
     {
         std::unique_lock<std::mutex> lock(mutex_);

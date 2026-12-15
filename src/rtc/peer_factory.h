@@ -17,6 +17,7 @@ class PeerFactory {
     virtual void EnsureTracksAdded(webrtc::scoped_refptr<RtcPeer> peer) = 0;
     // The camera alias that serves the requested stream, or nullopt when none does.
     virtual std::optional<std::string> ResolveWebrtcAlias(const std::string &requested) const = 0;
+    virtual RequestSink *GetRequestSink() const = 0;
 };
 
 #endif // PEER_FACTORY_H_

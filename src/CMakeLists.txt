@@ -3,6 +3,7 @@ project(src)
 add_library(${PROJECT_NAME}
     conductor.cpp
     parser.cpp
+    request_handler.cpp
 )
 
 find_package(yaml-cpp REQUIRED)
