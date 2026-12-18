@@ -16,6 +16,7 @@ class FrameSource {
     virtual int height(int stream_idx = 0) const = 0;
     virtual bool has_sub_stream() const { return false; }
     virtual uint32_t format() const = 0;
+    // Null before the first frame.
     virtual webrtc::scoped_refptr<webrtc::I420BufferInterface> GetI420Frame(int stream_idx = 0) = 0;
     virtual Subscription Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
                                    int stream_idx = 0) = 0;

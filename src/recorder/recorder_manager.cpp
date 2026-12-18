@@ -490,6 +490,9 @@ void RecorderManager::MakePreviewImage(std::string path) {
             return;
         }
         auto i420buff = video_src->GetI420Frame(record_stream_idx);
+        if (!i420buff) {
+            return;
+        }
         libjpeg_encoder::CreateJpegImage(i420buff->DataY(), i420buff->width(), i420buff->height(),
                                          path, jpeg_quality);
     }).detach();

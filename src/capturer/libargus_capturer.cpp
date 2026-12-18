@@ -362,10 +362,9 @@ int LibargusCapturer::height(int stream_idx) const {
 uint32_t LibargusCapturer::format() const { return format_; }
 
 webrtc::scoped_refptr<webrtc::I420BufferInterface> LibargusCapturer::GetI420Frame(int stream_idx) {
-    if (stream_idx <= 0 || stream_idx >= num_streams_) {
-        return stream_handlers_[0]->GetFrameBuffer()->ToI420();
-    }
-    return stream_handlers_[stream_idx]->GetFrameBuffer()->ToI420();
+    auto idx = stream_idx <= 0 || stream_idx >= num_streams_ ? 0 : stream_idx;
+    auto frame_buffer = stream_handlers_[idx]->GetFrameBuffer();
+    return frame_buffer ? frame_buffer->ToI420() : nullptr;
 }
 
 void LibargusCapturer::StartCapture() {

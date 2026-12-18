@@ -289,12 +289,7 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> RtspCapturer::GetI420Frame(in
         std::lock_guard<std::mutex> lock(frame_mtx_);
         frame_buffer = frame_buffer_;
     }
-    if (!frame_buffer) {
-        auto blank = webrtc::I420Buffer::Create(stream_.width, stream_.height);
-        webrtc::I420Buffer::SetBlack(blank.get());
-        return blank;
-    }
-    return frame_buffer->ToI420();
+    return frame_buffer ? frame_buffer->ToI420() : nullptr;
 }
 
 Subscription RtspCapturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
