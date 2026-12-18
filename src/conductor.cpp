@@ -329,9 +329,17 @@ void Conductor::TakeSnapshot(const CommandChannel::Context &ctx) {
     }
 
     try {
+        if (!video_capture_source_) {
+            ERROR_PRINT("No camera available for snapshot");
+            return;
+        }
         auto quality = std::clamp(ctx.request.take_snapshot().quality(), 0u, 100u);
 
         auto i420buff = video_capture_source_->GetI420Frame(args.live_stream_idx);
+        if (!i420buff) {
+            ERROR_PRINT("No frame yet for a snapshot.");
+            return;
+        }
         auto jpg_buffer = libjpeg_encoder::ConvertYuvToJpeg(
             i420buff->DataY(), video_capture_source_->width(args.live_stream_idx),
             video_capture_source_->height(args.live_stream_idx), quality);

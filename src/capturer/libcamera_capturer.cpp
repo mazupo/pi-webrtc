@@ -456,7 +456,7 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> LibcameraCapturer::GetI420Fra
         std::lock_guard<std::mutex> lock(frame_mutex_);
         frame_buffer = StreamAt(stream_idx).frame_buffer;
     }
-    return frame_buffer->ToI420();
+    return frame_buffer ? frame_buffer->ToI420() : nullptr;
 }
 
 Subscription LibcameraCapturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,

@@ -254,12 +254,7 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> V4L2Capturer::GetI420Frame(in
         std::lock_guard<std::mutex> lock(frame_mtx_);
         frame_buffer = frame_buffer_;
     }
-    if (!frame_buffer) {
-        auto blank = webrtc::I420Buffer::Create(width_, height_);
-        webrtc::I420Buffer::SetBlack(blank.get());
-        return blank;
-    }
-    return frame_buffer->ToI420();
+    return frame_buffer ? frame_buffer->ToI420() : nullptr;
 }
 
 Subscription V4L2Capturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
