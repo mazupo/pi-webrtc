@@ -13,6 +13,12 @@ namespace {
 // A lossy sender silent this long is taken to have restarted its sequence.
 constexpr auto kSequenceResetGap = std::chrono::seconds(1);
 
+// The most one channel keeps of streams still coming in.
+constexpr uint64_t kMaxAssembling = 16 * 1024 * 1024;
+
+// A stream with no chunk for this long is dropped.
+constexpr auto kStalledStream = std::chrono::seconds(10);
+
 // IPC payloads are opaque bytes. Rendering them as printable text lets a test read what
 // the peer sent straight off the log, with no socket client attached.
 [[maybe_unused]] std::string Preview(const std::string &data) {
@@ -107,6 +113,11 @@ void IpcChannel::WriteToEndpoint(const std::string &endpoint, const std::string 
 }
 
 void IpcChannel::OnPacket(const protocol::Packet &packet, const std::string &remote_id) {
+    // IPC is off.
+    if (!endpoints_) {
+        return;
+    }
+
     if (packet.has_ipc()) {
         const auto &ipc = packet.ipc();
         if (!AcceptSequence(remote_id, ipc.endpoint(), ipc.sequence())) {
@@ -151,10 +162,29 @@ void IpcChannel::OnPacket(const protocol::Packet &packet, const std::string &rem
 
 void IpcChannel::OnStreamHeader(const std::string &stream_id,
                                 const protocol::Stream_Header &header) {
+    auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(mutex_);
+    uint64_t held = 0;
+    for (auto it = assemblies_.begin(); it != assemblies_.end();) {
+        // A header sent again starts over, and a stalled stream is dropped.
+        if (it->first == stream_id || now - it->second.received_at > kStalledStream) {
+            it = assemblies_.erase(it);
+        } else {
+            held += it->second.buffer.size();
+            ++it;
+        }
+    }
+    if (header.total_length() > kMaxAssembling - held) {
+        ERROR_PRINT("(%s) Dropping IPC stream %s: %llu bytes, %llu already held", label().c_str(),
+                    stream_id.c_str(), static_cast<unsigned long long>(header.total_length()),
+                    static_cast<unsigned long long>(held));
+        return;
+    }
+
     auto &assembly = assemblies_[stream_id];
     assembly.buffer.assign(header.total_length(), '\0');
     assembly.received = 0;
+    assembly.received_at = now;
     DEBUG_PRINT("(%s) Receiving stream %s of %zu bytes", label().c_str(), stream_id.c_str(),
                 static_cast<size_t>(header.total_length()));
 }
@@ -163,12 +193,13 @@ void IpcChannel::OnStreamChunk(const std::string &stream_id, const protocol::Str
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = assemblies_.find(stream_id);
     if (it == assemblies_.end()) {
-        ERROR_PRINT("IPC chunk for unknown stream %s", stream_id.c_str());
+        DEBUG_PRINT("IPC chunk for unknown stream %s", stream_id.c_str());
         return;
     }
 
     const auto &data = chunk.data();
-    if (chunk.offset() + data.size() > it->second.buffer.size()) {
+    auto size = it->second.buffer.size();
+    if (chunk.offset() > size || data.size() > size - chunk.offset()) {
         ERROR_PRINT("IPC chunk overruns the declared length of stream %s", stream_id.c_str());
         assemblies_.erase(it);
         return;
@@ -176,6 +207,7 @@ void IpcChannel::OnStreamChunk(const std::string &stream_id, const protocol::Str
 
     it->second.buffer.replace(chunk.offset(), data.size(), data);
     it->second.received += data.size();
+    it->second.received_at = std::chrono::steady_clock::now();
 }
 
 void IpcChannel::OnStreamTrailer(const std::string &stream_id,
