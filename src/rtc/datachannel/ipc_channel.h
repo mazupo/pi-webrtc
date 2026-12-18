@@ -56,6 +56,8 @@ class IpcChannel : public RtcChannel {
     struct Assembly {
         std::string buffer;
         size_t received = 0;
+        // When its header or last chunk came.
+        std::chrono::steady_clock::time_point received_at;
     };
 
     struct LastSequence {
