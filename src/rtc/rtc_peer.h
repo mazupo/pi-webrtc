@@ -22,8 +22,8 @@
 // Which signaling backend a peer belongs to. Everything that varies between backends is
 // derived from this one value, so adding a backend is a change in one place.
 enum class SignalingBackend {
-    // A browser peer we negotiate with directly over MQTT, which can carry later offers.
-    Direct,
+    // A browser peer we negotiate with over MQTT, which can carry later offers.
+    Mqtt,
     Whep,
     LiveKit,
     Cloudflare,
@@ -32,7 +32,7 @@ enum class SignalingBackend {
 struct PeerConfig : public webrtc::PeerConnectionInterface::RTCConfiguration {
     int timeout = 10;
     bool is_publisher = true;
-    SignalingBackend backend = SignalingBackend::Direct;
+    SignalingBackend backend = SignalingBackend::Mqtt;
     bool has_candidates_in_sdp = false;
     bool data_channel_only = false;
     bool no_data_channels = false;

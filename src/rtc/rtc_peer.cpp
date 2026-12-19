@@ -82,7 +82,7 @@ void RtcPeer::Terminate() {
 std::string RtcPeer::id() const { return id_; }
 
 // SFU peers renegotiate through their own way; WHEP cannot deliver later offers.
-bool RtcPeer::can_renegotiate() const { return backend_ == SignalingBackend::Direct; }
+bool RtcPeer::can_renegotiate() const { return backend_ == SignalingBackend::Mqtt; }
 
 bool RtcPeer::is_sfu_peer() const {
     return backend_ == SignalingBackend::LiveKit || backend_ == SignalingBackend::Cloudflare;
