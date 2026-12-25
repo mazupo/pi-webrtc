@@ -81,10 +81,10 @@ struct AppConfig {
     std::string turn_username = "";
     std::string turn_password = "";
 
-    // signaling; each service's own settings are in mqtt, whep and cloudflare
+    // signaling; each service's own settings are in mqtt, whep and sfu
     bool use_mqtt = false;
     bool use_whep = false;
-    bool use_cloudflare = false;
+    bool use_sfu = false;
 
     // settings handed to each module
     VideoCaptureConfig video;
@@ -93,7 +93,7 @@ struct AppConfig {
     RecorderConfig recorder;
     MqttConfig mqtt;
     WhepConfig whep;
-    CloudflareConfig cloudflare;
+    SfuConfig sfu;
 };
 
 #endif // CONFIG_H_

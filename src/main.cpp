@@ -9,8 +9,8 @@
 #include "config.h"
 #include "parser.h"
 #include "recorder/recorder_manager.h"
-#include "signaling/cloudflare_service.h"
 #include "signaling/mqtt_service.h"
+#include "signaling/sfu_service.h"
 #include "signaling/whep_service.h"
 
 namespace {
@@ -49,8 +49,8 @@ void Run(const AppConfig &args) {
         services.push_back(WhepService::Create(args.whep, conductor, ioc));
     }
 
-    if (args.use_cloudflare) {
-        services.push_back(CloudflareService::Create(args.cloudflare, conductor, ioc));
+    if (args.use_sfu) {
+        services.push_back(SfuService::Create(args.sfu, conductor, ioc));
     }
 
     if (args.use_mqtt) {

@@ -1,0 +1,269 @@
+#include "signaling/sfu_service.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <random>
+#include <utility>
+
+#include <nlohmann/json.hpp>
+
+#include "common/logging.h"
+#include "signaling/cloudflare_session.h"
+#include "signaling/http_client.h"
+
+namespace net = boost::asio;
+namespace http = boost::beast::http;
+using json = nlohmann::json;
+
+namespace {
+
+constexpr int kMinReconnectDelaySec = 1;
+constexpr int kMaxReconnectDelaySec = 30;
+constexpr int kSlowRetryCount = 4; // 16 s, then 30 s
+constexpr int kApiTimeoutSec = 10;
+// Not 1000/1001: those make the worker remove the device from its rooms.
+constexpr int kCloseReconnecting = 3000;
+
+// e.g. "401 key_invalid: This public key is not valid for this worker."
+std::string DescribeFailure(const HttpClient::Response &res) {
+    if (res.status == 0) {
+        return res.body;
+    }
+    json obj = json::parse(res.body, nullptr, false);
+    if (!obj.is_discarded() && obj.contains("error") && obj["error"].is_object()) {
+        return std::to_string(res.status) + " " + obj["error"].value("code", "") + ": " +
+               obj["error"].value("message", "");
+    }
+    return std::to_string(res.status) + " " + res.body;
+}
+
+// 128 random bits as hex. Only a connection with the same secret can replace this one.
+std::string NewSecret() {
+    std::random_device random;
+    std::string out;
+    for (int i = 0; i < 4; i++) {
+        char part[9];
+        std::snprintf(part, sizeof(part), "%08x", static_cast<unsigned>(random()));
+        out += part;
+    }
+    return out;
+}
+
+} // namespace
+
+std::shared_ptr<SfuService> SfuService::Create(SfuConfig config,
+                                               std::shared_ptr<PeerFactory> peer_factory,
+                                               net::io_context &ioc) {
+    return std::make_shared<SfuService>(config, peer_factory, ioc);
+}
+
+SfuService::SfuService(SfuConfig config, std::shared_ptr<PeerFactory> peer_factory,
+                       net::io_context &ioc)
+    : peer_factory_(peer_factory),
+      config_(config),
+      ioc_(ioc),
+      reconnect_timer_(ioc),
+      secret_(NewSecret()) {
+    token_url_ = config_.api_url + "/token";
+}
+
+SfuService::~SfuService() { Disconnect(); }
+
+void SfuService::Connect() { StartConnection(); }
+
+void SfuService::Disconnect() {
+    stopped_ = true;
+    connection_++;
+    reconnect_timer_.cancel();
+    if (session_) {
+        session_->Stop();
+    }
+    // A normal close: the server removes the device from its rooms right away.
+    DropSocket(1000, "device stopped");
+}
+
+void SfuService::StartConnection() {
+    if (stopped_) {
+        return;
+    }
+    reconnect_pending_ = false;
+    RequestToken(++connection_);
+}
+
+void SfuService::RequestToken(uint64_t connection) {
+    json body;
+    body["device_id"] = config_.uid;
+    body["room_ids"] = config_.rooms;
+    body["can_subscribe"] = false;
+    body["secret"] = secret_;
+    // Keeps the stream across the reconnect.
+    if (session_ && session_->generation() > 0) {
+        body["generation"] = session_->generation();
+    }
+
+    HttpClient::Request request;
+    request.method = http::verb::post;
+    request.url = token_url_;
+    request.body = body.dump();
+    request.bearer_token = config_.api_key;
+    request.timeout_sec = kApiTimeoutSec;
+
+    HttpClient::Send(
+        ioc_, std::move(request),
+        [weak_self = weak_from_this(), connection](const HttpClient::Response &res) {
+            auto self = weak_self.lock();
+            if (!self || self->stopped_ || connection != self->connection_) {
+                return;
+            }
+
+            if (!res.ok) {
+                auto reason = DescribeFailure(res);
+                if (res.status == 401) {
+                    reason += " Check --sfu-key: it must be the server's device public key.";
+                }
+                self->ScheduleReconnect("no access token from " + self->token_url_ + ", " + reason);
+                return;
+            }
+            self->OnToken(connection, res.body);
+        });
+}
+
+void SfuService::OnToken(uint64_t connection, const std::string &body) {
+    json obj = json::parse(body, nullptr, false);
+    std::string token = obj.is_object() ? obj.value("token", "") : "";
+    std::string url = obj.is_object() ? obj.value("url", "") : "";
+    if (token.empty() || url.empty()) {
+        ScheduleReconnect("the token response has no token or url");
+        return;
+    }
+
+    // Which SFU the server uses. A cf-sfu-worker sends no kind.
+    std::string kind = obj.value("kind", "");
+    if (!kind.empty()) {
+        retry_count_ = std::max(retry_count_, kSlowRetryCount);
+        ScheduleReconnect("this version does not support the server's SFU \"" + kind +
+                          "\". Update pi-webrtc");
+        return;
+    }
+    if (!session_) {
+        session_ = CloudflareSession::Create(config_, peer_factory_, ioc_, this);
+    }
+    OpenSocket(connection, url, token);
+}
+
+void SfuService::OpenSocket(uint64_t connection, const std::string &url, const std::string &token) {
+    auto socket = WebSocketClient::Create(ioc_);
+    socket_ = socket;
+
+    socket->OnOpen([weak_self = weak_from_this(), connection]() {
+        auto self = weak_self.lock();
+        if (self && !self->stopped_ && connection == self->connection_) {
+            self->session_->OnOpen();
+        }
+    });
+    socket->OnMessage([weak_self = weak_from_this(), connection](const std::string &data) {
+        auto self = weak_self.lock();
+        if (self && !self->stopped_ && connection == self->connection_) {
+            self->session_->OnMessage(data);
+        }
+    });
+    socket->OnClose(
+        [weak_self = weak_from_this(), connection](int code, const std::string &reason) {
+            auto self = weak_self.lock();
+            if (self && !self->stopped_ && connection == self->connection_) {
+                self->OnSocketClosed(code, reason);
+            }
+        });
+
+    DEBUG_PRINT("Connecting to the SFU server at %s", url.c_str());
+    // The token is base64url, so it needs no escaping.
+    socket->Open(session_->SocketUrl(url, token));
+}
+
+void SfuService::OnSocketClosed(int code, const std::string &reason) {
+    socket_ = nullptr;
+    session_->OnSocketClosed(code);
+    ScheduleReconnect(code != 0 ? "the server closed the connection, " + std::to_string(code) +
+                                      " " + reason
+                                : reason);
+}
+
+void SfuService::ScheduleReconnect(const std::string &reason) {
+    if (stopped_ || reconnect_pending_) {
+        return;
+    }
+    reconnect_pending_ = true;
+    connection_++;
+    // The session stays, so the stream goes on while reconnecting.
+    DropSocket(kCloseReconnecting, "reconnecting");
+
+    int delay = kMinReconnectDelaySec << std::min(retry_count_, 5);
+    delay = std::min(delay, kMaxReconnectDelaySec);
+    retry_count_++;
+
+    // So devices do not all return at once.
+    int jitter_ms = std::random_device{}() % 500;
+    ERROR_PRINT("SFU server connection failed (%s), reconnecting in %d.%03ds", reason.c_str(),
+                delay, jitter_ms);
+
+    reconnect_timer_.expires_after(std::chrono::milliseconds(delay * 1000 + jitter_ms));
+    reconnect_timer_.async_wait(
+        [weak_self = weak_from_this()](const boost::system::error_code &ec) {
+            auto self = weak_self.lock();
+            if (ec || !self) {
+                return;
+            }
+            self->StartConnection();
+        });
+}
+
+void SfuService::DropSocket(int code, const std::string &reason) {
+    if (!socket_) {
+        return;
+    }
+    // Its callbacks belong to an older connection now and are ignored.
+    auto socket = std::move(socket_);
+    socket_ = nullptr;
+    socket->Close(code, reason);
+}
+
+// -----------------------------------------------------------------------------
+// SfuLink
+// -----------------------------------------------------------------------------
+
+bool SfuService::Send(const std::string &data) {
+    if (!socket_ || !socket_->is_open()) {
+        DEBUG_PRINT("Not connected to the SFU server, a request is not sent.");
+        return false;
+    }
+    socket_->Send(data);
+    return true;
+}
+
+void SfuService::StartPing(const std::string &frame, bool text, int interval_sec, int timeout_sec) {
+    if (socket_) {
+        socket_->StartPing(frame, text, interval_sec, timeout_sec);
+    }
+}
+
+void SfuService::OnJoined() { retry_count_ = 0; }
+
+void SfuService::OnIdInUse() {
+    ERROR_PRINT("Another connection to the SFU server uses --uid=%s. Give every device its own "
+                "--uid. This device tries again in a while.",
+                config_.uid.c_str());
+    retry_count_ = std::max(retry_count_, kSlowRetryCount);
+}
+
+void SfuService::SetController(const std::string &controller) {
+    // The server repeats it on reconnect, so only a change counts.
+    if (controller == controller_) {
+        return;
+    }
+    auto previous = std::exchange(controller_, controller);
+    // Only the controller may ask, so losing control is leaving.
+    auto *sink = peer_factory_ ? peer_factory_->GetRequestSink() : nullptr;
+    if (sink && !previous.empty()) {
+        sink->OnAskerGone(previous);
+    }
+}

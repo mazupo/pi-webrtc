@@ -145,7 +145,7 @@ template <typename DEFAULT> struct TimeVal {
 } // namespace
 
 // Device and room IDs as the cf-sfu-worker accepts them.
-static bool IsWorkerId(const std::string &id) {
+static bool IsSfuId(const std::string &id) {
     if (id.empty() || id.size() > 64 || !isalnum(static_cast<unsigned char>(id[0]))) {
         return false;
     }
@@ -154,7 +154,7 @@ static bool IsWorkerId(const std::string &id) {
     });
 }
 
-static constexpr size_t kMaxCloudflareRooms = 4;
+static constexpr size_t kMaxSfuRooms = 4;
 
 inline int ParseEnum(const std::unordered_map<std::string, int> table, const std::string &str) {
     auto it = table.find(str);
@@ -363,18 +363,17 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
             "Use WHEP (WebRTC-HTTP Egress Protocol) to exchange SDP and ICE candidates.")
         ("whep-port", bpo::value<uint16_t>(&args.whep.port)->default_value(args.whep.port),
             "Local HTTP server port that serves WHEP signaling.")
-        ("use-cloudflare", bpo::bool_switch(&args.use_cloudflare)->default_value(args.use_cloudflare),
-            "Publish to a Cloudflare Realtime SFU through a cf-sfu-worker at --api-url. The device "
-            "publishes only while someone watches one of its rooms. Requires --api-url, --api-key "
-            "and --cloudflare-room.")
-        ("cloudflare-room", bpo::value<std::vector<std::string>>(&args.cloudflare.rooms),
-            "A room this device joins on the Cloudflare worker. Viewers watch a room. Give the "
-            "option once per room, up to 4 rooms. To let people watch only this device, add a "
-            "room that only this device joins.")
-        ("api-url", bpo::value<std::string>(&args.cloudflare.api_url)->default_value(args.cloudflare.api_url),
-            "The Cloudflare worker's API URL, e.g. https://api.mazupo.com/sfu.")
-        ("api-key", bpo::value<std::string>(&args.cloudflare.api_key)->default_value(args.cloudflare.api_key),
-            "The worker's device public key.")
+        ("use-sfu", bpo::bool_switch(&args.use_sfu)->default_value(args.use_sfu),
+            "Publish to an SFU through the server at --sfu-url, for many viewers at once. The "
+            "device publishes only while someone watches one of its rooms. Requires --sfu-url, "
+            "--sfu-key and --sfu-room.")
+        ("sfu-room", bpo::value<std::vector<std::string>>(&args.sfu.rooms),
+            "A room this device joins. Viewers watch a room. Give the option once per room, up to "
+            "4 rooms. To let people watch only this device, add a room that only this device joins.")
+        ("sfu-url", bpo::value<std::string>(&args.sfu.api_url)->default_value(args.sfu.api_url),
+            "The SFU server's API URL, e.g. https://api.mazupo.com/sfu.")
+        ("sfu-key", bpo::value<std::string>(&args.sfu.api_key)->default_value(args.sfu.api_key),
+            "The server's device public key.")
         ("config", bpo::value<std::string>()->default_value(""),
             "Path to a YAML configuration file. All CLI options can be specified as YAML keys. "
             "Command-line arguments take priority over values in the config file.");
@@ -407,7 +406,7 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
                 if (it->second.IsScalar()) {
                     add(key, it->second);
                 } else if (it->second.IsSequence()) {
-                    // A list gives one value per item, e.g. `cloudflare-room: [lab, door]`.
+                    // A list gives one value per item, e.g. `sfu-room: [lab, door]`.
                     for (const auto &item : it->second) {
                         if (item.IsScalar()) {
                             add(key, item);
@@ -469,41 +468,41 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
     }
 
     // Normalized once here so every consumer can just concatenate a path.
-    while (!args.cloudflare.api_url.empty() && args.cloudflare.api_url.back() == '/') {
-        args.cloudflare.api_url.pop_back();
+    while (!args.sfu.api_url.empty() && args.sfu.api_url.back() == '/') {
+        args.sfu.api_url.pop_back();
     }
 
-    if (args.cloudflare.api_url.empty()) {
-        if (!args.cloudflare.api_key.empty()) {
-            ERROR_PRINT("--api-key needs --api-url.");
+    if (args.sfu.api_url.empty()) {
+        if (!args.sfu.api_key.empty()) {
+            ERROR_PRINT("--sfu-key needs --sfu-url.");
             exit(1);
         }
     } else {
-        if (args.cloudflare.api_url.rfind("https://", 0) != 0 &&
-            args.cloudflare.api_url.rfind("http://", 0) != 0) {
-            ERROR_PRINT("--api-url must be a full url, e.g. https://api.mazupo.com/sfu.");
+        if (args.sfu.api_url.rfind("https://", 0) != 0 &&
+            args.sfu.api_url.rfind("http://", 0) != 0) {
+            ERROR_PRINT("--sfu-url must be a full url, e.g. https://api.mazupo.com/sfu.");
             exit(1);
         }
-        if (args.cloudflare.api_key.empty()) {
-            ERROR_PRINT("--api-key is required when --api-url is specified.");
+        if (args.sfu.api_key.empty()) {
+            ERROR_PRINT("--sfu-key is required when --sfu-url is specified.");
             exit(1);
         }
     }
 
-    if (args.use_cloudflare) {
-        if (args.cloudflare.api_url.empty()) {
-            ERROR_PRINT("--api-url is required when --use-cloudflare is specified.");
+    if (args.use_sfu) {
+        if (args.sfu.api_url.empty()) {
+            ERROR_PRINT("--sfu-url is required when --use-sfu is specified.");
             exit(1);
         }
-        if (!IsWorkerId(args.uid)) {
-            ERROR_PRINT("With --use-cloudflare, --uid must be 1 to 64 letters, digits, '.', '_' "
+        if (!IsSfuId(args.uid)) {
+            ERROR_PRINT("With --use-sfu, --uid must be 1 to 64 letters, digits, '.', '_' "
                         "or '-', and start with a letter or digit.");
             exit(1);
         }
         std::vector<std::string> rooms;
-        for (const auto &room : args.cloudflare.rooms) {
-            if (!IsWorkerId(room)) {
-                ERROR_PRINT("Invalid --cloudflare-room \"%s\": use 1 to 64 letters, digits, '.', "
+        for (const auto &room : args.sfu.rooms) {
+            if (!IsSfuId(room)) {
+                ERROR_PRINT("Invalid --sfu-room \"%s\": use 1 to 64 letters, digits, '.', "
                             "'_' or '-', and start with a letter or digit.",
                             room.c_str());
                 exit(1);
@@ -513,15 +512,15 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
             }
         }
         if (rooms.empty()) {
-            ERROR_PRINT("--cloudflare-room is required when --use-cloudflare is specified.");
+            ERROR_PRINT("--sfu-room is required when --use-sfu is specified.");
             exit(1);
         }
-        if (rooms.size() > kMaxCloudflareRooms) {
-            ERROR_PRINT("A device can join up to %zu rooms; got %zu --cloudflare-room options.",
-                        kMaxCloudflareRooms, rooms.size());
+        if (rooms.size() > kMaxSfuRooms) {
+            ERROR_PRINT("A device can join up to %zu rooms; got %zu --sfu-room options.",
+                        kMaxSfuRooms, rooms.size());
             exit(1);
         }
-        args.cloudflare.rooms = rooms;
+        args.sfu.rooms = rooms;
     }
 
     if (args.use_mqtt) {
@@ -629,8 +628,8 @@ void Parser::CopySharedOptions(AppConfig &args) {
     args.encoder.hw_accel = args.hw_accel;
     args.recorder.hw_accel = args.hw_accel;
     args.mqtt.uid = args.uid;
-    args.cloudflare.uid = args.uid;
-    args.cloudflare.no_audio = args.no_audio;
+    args.sfu.uid = args.uid;
+    args.sfu.no_audio = args.no_audio;
 }
 
 void Parser::ParseDevice(AppConfig &args) {
