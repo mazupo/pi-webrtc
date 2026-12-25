@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
+#include <optional>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 
@@ -47,6 +48,55 @@ void SyncBuffers(libcamera::Request *request, uint64_t flags) {
         if (ret < 0) {
             ERROR_PRINT("Failed to sync a camera buffer: %s", strerror(errno));
         }
+    }
+}
+
+std::optional<double> ToNumber(const libcamera::ControlValue &value) {
+    if (value.isArray()) {
+        return std::nullopt;
+    }
+    switch (value.type()) {
+        case libcamera::ControlTypeBool:
+            return value.get<bool>();
+        case libcamera::ControlTypeByte:
+            return value.get<uint8_t>();
+        case libcamera::ControlTypeInteger32:
+            return value.get<int32_t>();
+        case libcamera::ControlTypeInteger64:
+            return value.get<int64_t>();
+        case libcamera::ControlTypeFloat:
+            return value.get<float>();
+        default:
+            return std::nullopt;
+    }
+}
+
+// The value in the control's own type: libcamera aborts on any other. Empty if this camera lacks
+// the control, or the value is out of its range.
+std::optional<libcamera::ControlValue> ToControlValue(const libcamera::ControlInfoMap &supported,
+                                                      int key, double value) {
+    auto it = supported.find(static_cast<unsigned int>(key));
+    if (it == supported.end() || !it->first->isInput() || it->first->isArray()) {
+        return std::nullopt;
+    }
+    auto min = ToNumber(it->second.min());
+    auto max = ToNumber(it->second.max());
+    if ((min && value < *min) || (max && value > *max)) {
+        return std::nullopt;
+    }
+    switch (it->first->type()) {
+        case libcamera::ControlTypeBool:
+            return libcamera::ControlValue(value != 0);
+        case libcamera::ControlTypeByte:
+            return libcamera::ControlValue(static_cast<uint8_t>(value));
+        case libcamera::ControlTypeInteger32:
+            return libcamera::ControlValue(static_cast<int32_t>(value));
+        case libcamera::ControlTypeInteger64:
+            return libcamera::ControlValue(static_cast<int64_t>(value));
+        case libcamera::ControlTypeFloat:
+            return libcamera::ControlValue(static_cast<float>(value));
+        default:
+            return std::nullopt;
     }
 }
 
@@ -305,10 +355,14 @@ bool LibcameraCapturer::has_sub_stream() const { return num_streams_ > 1; }
 
 uint32_t LibcameraCapturer::format() const { return format_; }
 
-bool LibcameraCapturer::SetControls(int key, int value) {
+bool LibcameraCapturer::SetControls(int key, double value) {
+    auto control = ToControlValue(camera_->controls(), key, value);
+    if (!control) {
+        return false;
+    }
     std::lock_guard<std::mutex> lock(control_mutex_);
-    DEBUG_PRINT("  Set camera control: %d, %d", key, value);
-    controls_.set(key, value);
+    DEBUG_PRINT("  Set camera control: %d, %f", key, value);
+    controls_.set(key, *control);
     is_controls_updated_ = true;
     return true;
 }

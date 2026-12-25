@@ -6,7 +6,7 @@
 // A frame source backed by a camera or stream; it starts on creation and can be controlled.
 class VideoCapturer : public FrameSource {
   public:
-    virtual bool SetControls(int key, int value) { return false; };
+    virtual bool SetControls(int key, double value) { return false; };
 
   protected:
     virtual void StartCapture() = 0;
