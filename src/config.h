@@ -81,10 +81,9 @@ struct AppConfig {
     std::string turn_username = "";
     std::string turn_password = "";
 
-    // signaling; each service's own settings are in mqtt, whep, livekit and cloudflare
+    // signaling; each service's own settings are in mqtt, whep and cloudflare
     bool use_mqtt = false;
     bool use_whep = false;
-    bool use_livekit = false;
     bool use_cloudflare = false;
 
     // settings handed to each module
@@ -94,7 +93,6 @@ struct AppConfig {
     RecorderConfig recorder;
     MqttConfig mqtt;
     WhepConfig whep;
-    LiveKitConfig livekit;
     CloudflareConfig cloudflare;
 };
 
