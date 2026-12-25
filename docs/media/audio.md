@@ -17,8 +17,7 @@ As a service, pi-webrtc can use PulseAudio only when PulseAudio runs as a system
 ## What works where
 
 - **Peer-to-peer (MQTT, WHEP):** audio goes both ways. The viewer's audio plays on the default output device.
-- **Cloudflare:** the viewers hear the device, and the device plays the viewers who unmute.
-- **LiveKit:** the viewers hear the device. The device plays the viewers only with `--enable-ipc`. It then also gets the other devices' audio.
+- **SFU:** the viewers hear the device, and the device plays the viewers who unmute.
 
 ## Hardware
 

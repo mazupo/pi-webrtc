@@ -57,7 +57,7 @@ If pi-webrtc or the example fails with `Device or resource busy` or `Invalid arg
 
 pi-webrtc sends the browser's gamepad state to a Unix socket on the device. The [ros2_gamepad_teleop.py](../../examples/ros2_gamepad_teleop.py) example reads it, and publishes `geometry_msgs/Twist` on `/cmd_vel`.
 
-1. Start pi-webrtc with `--enable-gamepad`. The gamepad state travels over a DataChannel, so use [MQTT](../signaling/mqtt.md) or LiveKit, not WHEP:
+1. Start pi-webrtc with `--enable-gamepad`. The gamepad state travels over a DataChannel, so use [MQTT](../signaling/mqtt.md) or an [SFU](../signaling/sfu.md), not WHEP:
 
     ```bash
     ./pi-webrtc --camera=v4l2:42 --v4l2-format=i420 --width=1280 --height=720 --fps=30 \

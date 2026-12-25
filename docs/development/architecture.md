@@ -30,7 +30,7 @@ graph LR
     end
 
     subgraph Signaling
-        SIG[MQTT / WHEP / LiveKit / Cloudflare]
+        SIG[MQTT / WHEP / SFU]
     end
 
     CAM --> MAIN
@@ -86,19 +86,19 @@ See [Recording](../recording/README.md).
 
 ## Signaling
 
-`MqttService`, `WhepService` (WHEP), `LiveKitService` (SFU), and `CloudflareService` (SFU) all
-implement the same `SignalingService` interface — `Connect()` and `Disconnect()` — and any
+`MqttService`, `WhepService` and `SfuService` all implement the same `SignalingService` interface — `Connect()` and `Disconnect()` — and any
 combination can run at once on a shared `boost::asio::io_context`. They only carry the SDP and
 ICE exchange — once a peer connects, media and DataChannel traffic flow directly.
 
 Peer bookkeeping belongs to each service rather than the interface. `MqttService` and
-`WhepService` serve many independent clients, so they each hold a `PeerRegistry` that keys peers by id and drops each one as soon as it expires; `LiveKitService` keeps the fixed publisher/subscriber pair an SFU needs and no registry at all, and `CloudflareService` keeps a single publisher.
+`WhepService` serve many independent clients, so they each hold a `PeerRegistry` that keys peers by id and drops each one as soon as it expires. `SfuService` has no registry.
 Every service reconnects on its own, so there is no lifecycle beyond connecting and tearing
 down on destruction.
 
-`CloudflareService` additionally asks the worker (`--api-url`) for an access token over
-`HttpClient` before each connection. Everything else, the SFU handshake included, goes over
-the worker's WebSocket.
+`SfuService` asks the server (`--sfu-url`) for an access token over `HttpClient` before each
+connection, and connects again when the network changes. The token says which SFU the server
+uses. `CloudflareSession` or `LiveKitSession` then does the handshake over the WebSocket and
+publishes. A LiveKit token comes only from a server that runs its own LiveKit.
 
 See [Signaling](../signaling/README.md).
 

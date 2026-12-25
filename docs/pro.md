@@ -11,7 +11,6 @@ pi-webrtc Pro is licensed under the EULA in each package, not Apache-2.0. You ca
 | Object detection | Jetson | YOLO on TensorRT, drawn onto the stream. See [flags](reference/configuration.md#object-detection-and-tracking). |
 | Object tracking | Jetson (DeepStream) | NvDCF or DeepSORT via NvMOT, toggled at runtime. |
 | Single-process multi-camera | All | All cameras in one process and one [YAML config](deployment/multi-camera.md#one-process-for-all-cameras), sharing one `uid` and WHEP port. To run one process per camera instead, see [Multiple cameras](deployment/multi-camera.md). |
-| Direct LiveKit | All | Signs LiveKit tokens on-device, no token server needed. |
 
 ## Get pi-webrtc Pro
 

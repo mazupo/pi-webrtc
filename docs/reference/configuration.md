@@ -168,28 +168,17 @@ At least one signaling transport must be enabled or the process exits. See
 | `--use-whep` | `false` | Serve WHEP (WebRTC-HTTP Egress Protocol) for SDP and ICE exchange. |
 | `--whep-port` | `8080` | Local HTTP port serving WHEP signaling. |
 
-### LiveKit
+### SFU
+
+The device connects to the rooms of [Mazupo Cloud](https://cloud.mazupo.com), and streams only
+while someone watches one of them. See [SFU](../signaling/sfu.md) for a worked example.
 
 | Option | Default | Description |
 |---|---|---|
-| `--use-livekit` | `false` | Connect to a LiveKit SFU server over WebSocket. |
-| `--livekit-url` | | SFU server URL, e.g. `ws://127.0.0.1:7880` or `wss://your-sfu-host.example.com`. The scheme selects TLS; the port defaults to `443` for `wss` and `80` otherwise. **Required** with `--use-livekit`. |
-| `--livekit-room` | | Room name to join. **Required** with `--use-livekit`. |
-| `--livekit-key` | | API key used to authenticate with the SFU server. |
-| `--livekit-secret` <sup>[\*](../pro.md#pro-features)</sup> | | LiveKit API secret paired with `--livekit-key`. Signs access tokens on-device, which is what lets pi-webrtc Pro connect to a LiveKit deployment of your own. **Required** with `--use-livekit`. |
-
-### Cloudflare Realtime SFU
-
-The device connects to the worker of Mazupo Cloud on Cloudflare, and streams only while
-someone watches one of its rooms. See [SFU](../signaling/sfu.md#cloudflare-realtime)
-for a worked example.
-
-| Option | Default | Description |
-|---|---|---|
-| `--use-cloudflare` | `false` | Publish to a Cloudflare Realtime SFU through the worker at `--api-url`. `--uid` is the device ID on the worker: 1 to 64 letters, digits, `.`, `_` or `-`. |
-| `--cloudflare-room` | | A room the device joins. Viewers watch a room. Give it once per room, up to 4 rooms. Same characters as `--uid`. In a YAML file, use a list. **Required** with `--use-cloudflare`. |
-| `--api-url` | | The worker's API URL, e.g. `https://api.mazupo.com/sfu`. Before each connection, the device gets an access token from `POST <api-url>/token`. **Required** with `--use-cloudflare`. |
-| `--api-key` | | The device's key from Mazupo Cloud. **Required** with `--api-url`. |
+| `--use-sfu` | `false` | Publish to an SFU through the server at `--sfu-url`. `--uid` is the device ID there: 1 to 64 letters, digits, `.`, `_` or `-`. |
+| `--sfu-room` | | A room the device joins. Viewers watch a room. Give it once per room, up to 4 rooms. Same characters as `--uid`. In a YAML file, use a list. **Required** with `--use-sfu`. |
+| `--sfu-url` | | The server's API URL, e.g. `https://api.mazupo.com/sfu`. Before each connection, the device gets an access token from `POST <sfu-url>/token`. **Required** with `--use-sfu`. |
+| `--sfu-key` | | The device's key from Mazupo Cloud. **Required** with `--sfu-url`. |
 
 ## Object Detection and Tracking
 
@@ -250,7 +239,7 @@ Things worth knowing:
   in the file, which makes the file a good place for defaults you occasionally override.
 - **Unknown keys are ignored** rather than treated as errors, so a config file can carry
   comments-as-keys or settings for a newer version without breaking an older binary.
-- **Only plain values and lists of plain values are read.** A list, like `cloudflare-room:`, works
+- **Only plain values and lists of plain values are read.** A list, like `sfu-room:`, works
   like giving the option once per item. Nested mappings are skipped, with the single exception of
   pi-webrtc Pro's `cameras:` list (see [Multiple cameras](../deployment/multi-camera.md)).
 

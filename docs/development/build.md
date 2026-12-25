@@ -100,7 +100,7 @@ The program is `build/pi-webrtc`.
 | --- | --- | --- |
 | `-DCMAKE_BUILD_TYPE` | `Debug` | `Debug`, `Release` |
 | `-DPLATFORM` | found from the OS | `raspberrypi`, `jetson` |
-| `-DBUILD_TEST` | none | Builds one test program instead of pi-webrtc: `whep`, `pulseaudio`, `recorder`, `unix-socket`, `gamepad`, `mqtt`, `livekit`, `openh264`, `v4l2_capturer`, `rtsp_capturer`, `v4l2_encoder`, `v4l2_decoder`, `v4l2_scaler`, `jetson_encoder`, `jetson_decoder`, `jetson_scaler`, `libargus`, `libcamera` |
+| `-DBUILD_TEST` | none | Builds one test program instead of pi-webrtc: `whep`, `pulseaudio`, `recorder`, `unix-socket`, `gamepad`, `mqtt`, `openh264`, `v4l2_capturer`, `rtsp_capturer`, `v4l2_encoder`, `v4l2_decoder`, `v4l2_scaler`, `jetson_encoder`, `jetson_decoder`, `jetson_scaler`, `libargus`, `libcamera` |
 
 CMake finds the platform from `/etc/nv_tegra_release` (Jetson) or `/usr/bin/raspi-config` (Raspberry Pi).
 
