@@ -7,9 +7,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include "common/json_field.h"
 #include "common/logging.h"
 #include "signaling/cloudflare_session.h"
 #include "signaling/http_client.h"
+#include "signaling/livekit_session.h"
 
 namespace net = boost::asio;
 namespace http = boost::beast::http;
@@ -31,8 +33,8 @@ std::string DescribeFailure(const HttpClient::Response &res) {
     }
     json obj = json::parse(res.body, nullptr, false);
     if (!obj.is_discarded() && obj.contains("error") && obj["error"].is_object()) {
-        return std::to_string(res.status) + " " + obj["error"].value("code", "") + ": " +
-               obj["error"].value("message", "");
+        return std::to_string(res.status) + " " + StringField(obj["error"], "code") + ": " +
+               StringField(obj["error"], "message");
     }
     return std::to_string(res.status) + " " + res.body;
 }
@@ -130,25 +132,38 @@ void SfuService::RequestToken(uint64_t connection) {
 
 void SfuService::OnToken(uint64_t connection, const std::string &body) {
     json obj = json::parse(body, nullptr, false);
-    std::string token = obj.is_object() ? obj.value("token", "") : "";
-    std::string url = obj.is_object() ? obj.value("url", "") : "";
+    auto token = StringField(obj, "token");
+    auto url = StringField(obj, "url");
     if (token.empty() || url.empty()) {
         ScheduleReconnect("the token response has no token or url");
         return;
     }
 
-    // Which SFU the server uses. A cf-sfu-worker sends no kind.
-    std::string kind = obj.value("kind", "");
-    if (!kind.empty()) {
+    auto kind = StringField(obj, "kind");
+    if (!session_ || kind != kind_) {
+        if (session_) {
+            session_->Stop();
+        }
+        session_ = CreateSession(kind);
+        kind_ = kind;
+    }
+    if (!session_) {
         retry_count_ = std::max(retry_count_, kSlowRetryCount);
         ScheduleReconnect("this version does not support the server's SFU \"" + kind +
                           "\". Update pi-webrtc");
         return;
     }
-    if (!session_) {
-        session_ = CloudflareSession::Create(config_, peer_factory_, ioc_, this);
-    }
     OpenSocket(connection, url, token);
+}
+
+std::shared_ptr<SfuSession> SfuService::CreateSession(const std::string &kind) {
+    if (kind.empty()) {
+        return CloudflareSession::Create(config_, peer_factory_, ioc_, this);
+    }
+    if (kind == "livekit") {
+        return LiveKitSession::Create(config_, peer_factory_, ioc_, this);
+    }
+    return nullptr;
 }
 
 void SfuService::OpenSocket(uint64_t connection, const std::string &url, const std::string &token) {
@@ -261,6 +276,11 @@ void SfuService::SetController(const std::string &controller) {
         return;
     }
     auto previous = std::exchange(controller_, controller);
+    if (controller.empty()) {
+        INFO_PRINT("No viewer controls this device.");
+    } else {
+        INFO_PRINT("Viewer %s controls this device.", controller.c_str());
+    }
     // Only the controller may ask, so losing control is leaving.
     auto *sink = peer_factory_ ? peer_factory_->GetRequestSink() : nullptr;
     if (sink && !previous.empty()) {

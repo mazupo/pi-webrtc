@@ -14,8 +14,7 @@
 class Answer {
   public:
     // With no channel, the answer is dropped.
-    Answer(std::shared_ptr<RtcChannel> channel, std::string request_id, std::string asker,
-           std::string to);
+    Answer(std::shared_ptr<RtcChannel> channel, std::string request_id, std::string asker);
 
     // Who asked, as OnAskerGone() names them.
     const std::string &asker() const;
@@ -35,7 +34,6 @@ class Answer {
     std::shared_ptr<RtcChannel> channel_;
     std::string request_id_;
     std::string asker_;
-    std::string to_;
 };
 
 // Gets the requests that come in on data channels.

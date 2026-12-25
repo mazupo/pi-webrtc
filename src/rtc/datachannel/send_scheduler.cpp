@@ -65,7 +65,7 @@ uint64_t SendScheduler::Queued(const SendSink *sink) {
 
 void SendScheduler::DropQueued(const SendSink *sink) {
     std::lock_guard<std::mutex> lock(mutex_);
-    DropItems(sink);
+    DropLow(sink);
 }
 
 void SendScheduler::RemoveSink(const SendSink *sink) {
@@ -142,22 +142,12 @@ bool SendScheduler::PopNext(Item *item) {
     return true;
 }
 
-void SendScheduler::DropItems(const SendSink *sink) {
+void SendScheduler::DropLow(const SendSink *sink) {
     if (auto it = sinks_.find(sink); it != sinks_.end()) {
         it->second.queued = 0;
     }
-    auto drop = [sink](std::deque<Item> &queue) {
-        queue.erase(std::remove_if(queue.begin(), queue.end(),
-                                   [sink](const Item &item) {
-                                       return item.sink == sink;
-                                   }),
-                    queue.end());
-    };
-
-    drop(high_);
-    drop(medium_);
     for (auto it = low_.begin(); it != low_.end();) {
-        drop(it->second);
+        DropFrom(it->second, sink);
         if (!it->second.empty()) {
             ++it;
             continue;
@@ -166,6 +156,20 @@ void SendScheduler::DropItems(const SendSink *sink) {
                          low_turns_.end());
         it = low_.erase(it);
     }
+}
+
+void SendScheduler::DropItems(const SendSink *sink) {
+    DropFrom(high_, sink);
+    DropFrom(medium_, sink);
+    DropLow(sink);
+}
+
+void SendScheduler::DropFrom(std::deque<Item> &queue, const SendSink *sink) {
+    queue.erase(std::remove_if(queue.begin(), queue.end(),
+                               [sink](const Item &item) {
+                                   return item.sink == sink;
+                               }),
+                queue.end());
 }
 
 void SendScheduler::Loop() {

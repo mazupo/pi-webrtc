@@ -57,6 +57,8 @@ bool RtcChannel::IsOpen() const { return is_opened_ && !is_closed_; }
 
 uint64_t RtcChannel::Queued() const { return scheduler_->Queued(this); }
 
+void RtcChannel::DropQueued() { scheduler_->DropQueued(this); }
+
 // Once closed, it stays closed.
 void RtcChannel::SetState(webrtc::DataChannelInterface::DataState state) {
     if (state == webrtc::DataChannelInterface::kOpen) {
