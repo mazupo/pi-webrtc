@@ -26,7 +26,7 @@ class LibcameraCapturer : public VideoCapturer {
     bool has_sub_stream() const override;
     uint32_t format() const override;
 
-    bool SetControls(int key, int value) override;
+    bool SetControls(int key, double value) override;
 
     webrtc::scoped_refptr<webrtc::I420BufferInterface> GetI420Frame(int stream_idx = 0) override;
     Subscription Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,

@@ -26,7 +26,7 @@ class V4L2Capturer : public VideoCapturer {
     int height(int stream_idx = 0) const override;
     uint32_t format() const override;
 
-    bool SetControls(int key, int value) override;
+    bool SetControls(int key, double value) override;
 
     webrtc::scoped_refptr<webrtc::I420BufferInterface> GetI420Frame(int stream_idx = 0) override;
     Subscription Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,

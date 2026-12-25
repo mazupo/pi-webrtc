@@ -1,7 +1,9 @@
 #include "request_handler.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
+#include <limits>
 
 #include "capturer/video_capturer.h"
 #include "common/logging.h"
@@ -186,15 +188,17 @@ void RequestHandler::TransferFile(const protocol::TransferFileRequest &request,
 
 void RequestHandler::ControlCamera(const protocol::ControlCameraRequest &request) {
     int key = request.id();
-    int value = request.value();
-    DEBUG_PRINT("parse meta cmd message => %d, %d", key, value);
+    double value = request.value();
+    DEBUG_PRINT("parse meta cmd message => %d, %f", key, value);
 
     try {
         if (!camera_) {
             throw std::runtime_error("No camera available.");
         }
-        if (!camera_->SetControls(key, value)) {
-            ERROR_PRINT("Failed to set key: %d to value: %d", key, value);
+        // Every control's type holds a number in this range.
+        const bool fits = std::abs(value) <= std::numeric_limits<int32_t>::max();
+        if (!fits || !camera_->SetControls(key, value)) {
+            ERROR_PRINT("The camera has no control %d, or does not take %f for it.", key, value);
         }
     } catch (const std::exception &e) {
         ERROR_PRINT("%s", e.what());

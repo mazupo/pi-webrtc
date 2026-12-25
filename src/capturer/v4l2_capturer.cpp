@@ -239,8 +239,8 @@ void V4L2Capturer::CaptureImage() {
     }
 }
 
-bool V4L2Capturer::SetControls(int key, int value) {
-    return v4l2_util::SetExtCtrl(fd_, key, value);
+bool V4L2Capturer::SetControls(int key, double value) {
+    return v4l2_util::SetExtCtrl(fd_, key, static_cast<int>(value));
 }
 
 void V4L2Capturer::SetFrameBuffer(V4L2FrameBufferRef frame_buffer) {
