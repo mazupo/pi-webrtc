@@ -363,15 +363,6 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
             "Use WHEP (WebRTC-HTTP Egress Protocol) to exchange SDP and ICE candidates.")
         ("whep-port", bpo::value<uint16_t>(&args.whep.port)->default_value(args.whep.port),
             "Local HTTP server port that serves WHEP signaling.")
-        ("use-livekit", bpo::bool_switch(&args.use_livekit)->default_value(args.use_livekit),
-            "Enables the LiveKit client to connect to a LiveKit SFU server.")
-        ("livekit-url", bpo::value<std::string>(&args.livekit.url)->default_value(args.livekit.url),
-            "The LiveKit server URL, e.g. `ws://127.0.0.1:7880` or `wss://your-sfu-host.example.com`. "
-            "The scheme selects TLS. The port defaults to 443 for `wss` and 80 otherwise.")
-        ("livekit-room", bpo::value<std::string>(&args.livekit.room)->default_value(args.livekit.room),
-            "The LiveKit room name to join.")
-        ("livekit-key", bpo::value<std::string>(&args.livekit.key)->default_value(args.livekit.key),
-            "The LiveKit API key used to authenticate with the server.")
         ("use-cloudflare", bpo::bool_switch(&args.use_cloudflare)->default_value(args.use_cloudflare),
             "Publish to a Cloudflare Realtime SFU through a cf-sfu-worker at --api-url. The device "
             "publishes only while someone watches one of its rooms. Requires --api-url, --api-key "
@@ -540,18 +531,6 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
         }
     }
 
-    if (args.use_livekit) {
-        if (args.livekit.url.empty()) {
-            ERROR_PRINT("--livekit-url is required when --use-livekit is specified.");
-            exit(1);
-        }
-        ParseWsUrl(args.livekit);
-        if (args.livekit.room.empty()) {
-            ERROR_PRINT("--livekit-room is required when --use-livekit is specified.");
-            exit(1);
-        }
-    }
-
     if (!args.stun_url.empty() && args.stun_url.substr(0, 4) != "stun") {
         INFO_PRINT("Stun url should not be empty and start with \"stun:\"");
         exit(1);
@@ -650,80 +629,8 @@ void Parser::CopySharedOptions(AppConfig &args) {
     args.encoder.hw_accel = args.hw_accel;
     args.recorder.hw_accel = args.hw_accel;
     args.mqtt.uid = args.uid;
-    args.livekit.uid = args.uid;
-    args.livekit.enable_ipc = args.enable_ipc;
-    args.livekit.no_audio = args.no_audio;
     args.cloudflare.uid = args.uid;
     args.cloudflare.no_audio = args.no_audio;
-}
-
-void Parser::ParseWsUrl(LiveKitConfig &config) {
-    auto invalid = [&config](const std::string &reason) {
-        ERROR_PRINT("Invalid --livekit-url \"%s\": %s", config.url.c_str(), reason.c_str());
-        exit(1);
-    };
-
-    auto scheme_end = config.url.find("://");
-    if (scheme_end == std::string::npos) {
-        invalid("missing scheme, expected ws://, wss://, http:// or https://");
-    }
-
-    std::string scheme = config.url.substr(0, scheme_end);
-    std::transform(scheme.begin(), scheme.end(), scheme.begin(), ::tolower);
-    if (scheme == "ws" || scheme == "http") {
-        config.use_tls = false;
-    } else if (scheme == "wss" || scheme == "https") {
-        config.use_tls = true;
-    } else {
-        invalid("unsupported scheme \"" + scheme + "\", expected ws, wss, http or https");
-    }
-
-    std::string rest = config.url.substr(scheme_end + 3);
-    auto path_start = rest.find('/');
-    std::string authority = rest.substr(0, path_start);
-    if (path_start != std::string::npos && rest.substr(path_start) != "/") {
-        invalid("a path is not supported, drop \"" + rest.substr(path_start) + "\"");
-    }
-
-    std::string port_str;
-    if (!authority.empty() && authority.front() == '[') { // IPv6 literal
-        auto bracket_end = authority.find(']');
-        if (bracket_end == std::string::npos) {
-            invalid("unterminated IPv6 literal, expected a closing \"]\"");
-        }
-        config.host = authority.substr(1, bracket_end - 1);
-        if (bracket_end + 1 < authority.size()) {
-            if (authority[bracket_end + 1] != ':') {
-                invalid("unexpected characters after the IPv6 literal");
-            }
-            port_str = authority.substr(bracket_end + 2);
-        }
-    } else {
-        auto colon = authority.find(':');
-        config.host = authority.substr(0, colon);
-        if (colon != std::string::npos) {
-            port_str = authority.substr(colon + 1);
-        }
-    }
-
-    if (config.host.empty()) {
-        invalid("the host is empty");
-    }
-
-    // Left at 0 when the URL omits the port, so the signaling client applies its own
-    // scheme-based default.
-    config.port = 0;
-    if (!port_str.empty()) {
-        if (port_str.find_first_not_of("0123456789") != std::string::npos) {
-            invalid("\"" + port_str + "\" is not a valid port number");
-        }
-        // Bound the length first so std::stoul cannot throw on an overlong digit string.
-        unsigned long port = port_str.size() > 5 ? 0 : std::stoul(port_str);
-        if (port == 0 || port > 65535) {
-            invalid("port " + port_str + " is out of range (1-65535)");
-        }
-        config.port = static_cast<uint16_t>(port);
-    }
 }
 
 void Parser::ParseDevice(AppConfig &args) {

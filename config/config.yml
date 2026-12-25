@@ -26,11 +26,12 @@ mqtt-port: 8883
 mqtt-username: your-mqtt-username
 mqtt-password: your-mqtt-password
 
-# ── LiveKit signaling ────────────────────────────────────────────────────────
-use-livekit: true
-livekit-url: wss://your-sfu-host.example.com
-livekit-key: your-api-key
-livekit-room: your-room-name
+# ── Cloudflare Realtime SFU signaling ────────────────────────────────────────
+# Publishes through the server at api-url, only while someone watches one of these rooms.
+# use-cloudflare: true
+# cloudflare-room: [your-room-name]
+# api-url: https://api.mazupo.com/sfu
+# api-key: your-device-public-key
 
 # ── IPC ──────────────────────────────────────────────────────────────────────
 enable-ipc: true

@@ -12,7 +12,6 @@ add_library(${PROJECT_NAME}
     websocket_client.cpp
     cloudflare_service.cpp
     whep_service.cpp
-    livekit_service.cpp
 )
 
 # Use boringssl in libwebrtc.a

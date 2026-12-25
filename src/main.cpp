@@ -10,7 +10,6 @@
 #include "parser.h"
 #include "recorder/recorder_manager.h"
 #include "signaling/cloudflare_service.h"
-#include "signaling/livekit_service.h"
 #include "signaling/mqtt_service.h"
 #include "signaling/whep_service.h"
 
@@ -48,10 +47,6 @@ void Run(const AppConfig &args) {
 
     if (args.use_whep) {
         services.push_back(WhepService::Create(args.whep, conductor, ioc));
-    }
-
-    if (args.use_livekit) {
-        services.push_back(LiveKitService::Create(args.livekit, conductor, ioc));
     }
 
     if (args.use_cloudflare) {
