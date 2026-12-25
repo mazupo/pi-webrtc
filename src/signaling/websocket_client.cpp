@@ -16,9 +16,6 @@ using tcp = net::ip::tcp;
 namespace {
 
 constexpr int kConnectTimeoutSec = 10;
-constexpr int kPingIntervalSec = 15;
-// Two missed pings and a margin. The server answers every `ping` with `pong`.
-constexpr int kSilenceTimeoutSec = 35;
 
 struct WsUrl {
     bool use_tls = false;
@@ -223,7 +220,6 @@ void WebSocketClient::OnHandshake(beast::error_code ec) {
     }
 
     open_ = true;
-    SchedulePing();
     ResetSilenceTimer();
     Read();
     if (on_open_fn_) {
@@ -279,6 +275,14 @@ void WebSocketClient::Read() {
 }
 
 void WebSocketClient::Send(std::string data) { Queue(std::move(data), false); }
+
+void WebSocketClient::StartPing(std::string frame, bool text, int interval_sec, int timeout_sec) {
+    ping_ = {std::move(frame), text};
+    ping_interval_sec_ = interval_sec;
+    silence_timeout_sec_ = timeout_sec;
+    SchedulePing();
+    ResetSilenceTimer();
+}
 
 void WebSocketClient::Queue(std::string data, bool text) {
     if (finished_ || closing_) {
@@ -358,25 +362,25 @@ void WebSocketClient::DoClose() {
 }
 
 void WebSocketClient::SchedulePing() {
-    ping_timer_.expires_after(std::chrono::seconds(kPingIntervalSec));
+    ping_timer_.expires_after(std::chrono::seconds(ping_interval_sec_));
     ping_timer_.async_wait([weak_self = weak_from_this()](const boost::system::error_code &ec) {
         auto self = weak_self.lock();
         if (ec || !self || self->finished_ || self->closing_) {
             return;
         }
-        self->Queue("ping", true);
+        self->Queue(self->ping_.data, self->ping_.text);
         self->SchedulePing();
     });
 }
 
 void WebSocketClient::ResetSilenceTimer() {
-    silence_timer_.expires_after(std::chrono::seconds(kSilenceTimeoutSec));
+    silence_timer_.expires_after(std::chrono::seconds(silence_timeout_sec_));
     silence_timer_.async_wait([weak_self = weak_from_this()](const boost::system::error_code &ec) {
         auto self = weak_self.lock();
         if (ec || !self || self->finished_) {
             return;
         }
-        self->Finish(0, "no pong for " + std::to_string(kSilenceTimeoutSec) + " seconds");
+        self->Finish(0, "silent for " + std::to_string(self->silence_timeout_sec_) + " seconds");
     });
 }
 

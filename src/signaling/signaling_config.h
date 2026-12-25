@@ -17,7 +17,7 @@ struct WhepConfig {
     uint16_t port = 8080;
 };
 
-struct CloudflareConfig {
+struct SfuConfig {
     std::string api_url = "";
     std::string api_key = "";
     std::vector<std::string> rooms;

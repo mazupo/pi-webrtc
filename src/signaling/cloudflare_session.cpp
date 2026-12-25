@@ -1,57 +1,21 @@
-#include "signaling/cloudflare_service.h"
+#include "signaling/cloudflare_session.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
-#include <random>
-
-#include <nlohmann/json.hpp>
 
 #include "common/logging.h"
-#include "signaling/http_client.h"
 
 namespace net = boost::asio;
-namespace http = boost::beast::http;
-using json = nlohmann::json;
 using PeerState = webrtc::PeerConnectionInterface::PeerConnectionState;
 
 namespace {
 
-constexpr int kMinReconnectDelaySec = 1;
-constexpr int kMaxReconnectDelaySec = 30;
-constexpr int kApiTimeoutSec = 10;
-// Not 1000/1001: those make the worker remove the device from its rooms.
-constexpr int kCloseReconnecting = 3000;
+constexpr int kPingIntervalSec = 15;
+constexpr int kPingTimeoutSec = 35;
 constexpr int kConnectTimeoutSec = 20;
 constexpr int kPeerDownGraceSec = 10;
 constexpr int kHealthIntervalSec = 2;
 constexpr int kPublishRetrySec = 3;
 constexpr int kNominationCheckMs = 250;
-
-// e.g. "401 key_invalid: This public key is not valid for this worker."
-std::string DescribeFailure(const HttpClient::Response &res) {
-    if (res.status == 0) {
-        return res.body;
-    }
-    json obj = json::parse(res.body, nullptr, false);
-    if (!obj.is_discarded() && obj.contains("error") && obj["error"].is_object()) {
-        return std::to_string(res.status) + " " + obj["error"].value("code", "") + ": " +
-               obj["error"].value("message", "");
-    }
-    return std::to_string(res.status) + " " + res.body;
-}
-
-// 128 random bits as hex. Only a connection with the same secret can replace this one.
-std::string NewSecret() {
-    std::random_device random;
-    std::string out;
-    for (int i = 0; i < 4; i++) {
-        char part[9];
-        std::snprintf(part, sizeof(part), "%08x", static_cast<unsigned>(random()));
-        out += part;
-    }
-    return out;
-}
 
 std::string Join(const google::protobuf::RepeatedPtrField<std::string> &items) {
     std::string out;
@@ -63,188 +27,48 @@ std::string Join(const google::protobuf::RepeatedPtrField<std::string> &items) {
 
 } // namespace
 
-std::shared_ptr<CloudflareService>
-CloudflareService::Create(CloudflareConfig config, std::shared_ptr<PeerFactory> peer_factory,
-                          net::io_context &ioc) {
-    return std::make_shared<CloudflareService>(config, peer_factory, ioc);
+std::shared_ptr<CloudflareSession>
+CloudflareSession::Create(SfuConfig config, std::shared_ptr<PeerFactory> peer_factory,
+                          net::io_context &ioc, SfuLink *link) {
+    return std::make_shared<CloudflareSession>(config, peer_factory, ioc, link);
 }
 
-CloudflareService::CloudflareService(CloudflareConfig config,
-                                     std::shared_ptr<PeerFactory> peer_factory,
-                                     net::io_context &ioc)
-    : peer_factory_(peer_factory),
+CloudflareSession::CloudflareSession(SfuConfig config, std::shared_ptr<PeerFactory> peer_factory,
+                                     net::io_context &ioc, SfuLink *link)
+    : link_(link),
+      peer_factory_(peer_factory),
       config_(config),
       ioc_(ioc),
-      reconnect_timer_(ioc),
       health_timer_(ioc),
-      retry_timer_(ioc),
-      secret_(NewSecret()) {
-    token_url_ = config_.api_url + "/token";
+      retry_timer_(ioc) {}
+
+std::string CloudflareSession::SocketUrl(const std::string &url, const std::string &token) const {
+    return url + (url.find('?') == std::string::npos ? "?" : "&") + "access_token=" + token;
 }
 
-CloudflareService::~CloudflareService() { Disconnect(); }
-
-void CloudflareService::Connect() { StartConnection(); }
-
-void CloudflareService::Disconnect() {
-    stopped_ = true;
-    connection_++;
-    reconnect_timer_.cancel();
-    StopPublishing();
-    publishing_ = false;
-    // A normal close: the worker removes the device from its rooms right away.
-    DropSocket(1000, "device stopped");
+void CloudflareSession::OnOpen() {
+    link_->StartPing("ping", true, kPingIntervalSec, kPingTimeoutSec);
 }
 
-// -----------------------------------------------------------------------------
-// Connection to the worker
-// -----------------------------------------------------------------------------
-
-void CloudflareService::StartConnection() {
-    if (stopped_) {
-        return;
-    }
-    reconnect_pending_ = false;
-    RequestToken(++connection_);
-}
-
-void CloudflareService::RequestToken(uint64_t connection) {
-    json body;
-    body["device_id"] = config_.uid;
-    body["room_ids"] = config_.rooms;
-    body["can_subscribe"] = false;
-    body["secret"] = secret_;
-    // Keeps the stream across the reconnect.
-    if (publishing_ && generation_ > 0) {
-        body["generation"] = generation_;
-    }
-
-    HttpClient::Request request;
-    request.method = http::verb::post;
-    request.url = token_url_;
-    request.body = body.dump();
-    request.bearer_token = config_.api_key;
-    request.timeout_sec = kApiTimeoutSec;
-
-    HttpClient::Send(
-        ioc_, std::move(request),
-        [weak_self = weak_from_this(), connection](const HttpClient::Response &res) {
-            auto self = weak_self.lock();
-            if (!self || self->stopped_ || connection != self->connection_) {
-                return;
-            }
-
-            if (!res.ok) {
-                auto reason = DescribeFailure(res);
-                if (res.status == 401) {
-                    reason += " Check --api-key: it must be the worker's device public key.";
-                }
-                self->ScheduleReconnect("no access token from " + self->token_url_ + ", " + reason);
-                return;
-            }
-
-            json obj = json::parse(res.body, nullptr, false);
-            std::string token = obj.is_object() ? obj.value("token", "") : "";
-            std::string url = obj.is_object() ? obj.value("url", "") : "";
-            if (token.empty() || url.empty()) {
-                self->ScheduleReconnect("the token response has no token or url");
-                return;
-            }
-            self->OpenSocket(connection, url, token);
-        });
-}
-
-void CloudflareService::OpenSocket(uint64_t connection, const std::string &url,
-                                   const std::string &token) {
-    auto socket = WebSocketClient::Create(ioc_);
-    socket_ = socket;
-
-    socket->OnMessage([weak_self = weak_from_this(), connection](const std::string &data) {
-        auto self = weak_self.lock();
-        if (self && !self->stopped_ && connection == self->connection_) {
-            self->OnMessage(data);
-        }
-    });
-    socket->OnClose(
-        [weak_self = weak_from_this(), connection](int code, const std::string &reason) {
-            auto self = weak_self.lock();
-            if (self && !self->stopped_ && connection == self->connection_) {
-                self->OnSocketClosed(code, reason);
-            }
-        });
-
-    DEBUG_PRINT("Connecting to the Cloudflare worker at %s", url.c_str());
-    // The token is base64url, so it needs no escaping.
-    socket->Open(url + (url.find('?') == std::string::npos ? "?" : "&") + "access_token=" + token);
-}
-
-void CloudflareService::OnSocketClosed(int code, const std::string &reason) {
-    socket_ = nullptr;
-
+void CloudflareSession::OnSocketClosed(int code) {
     if (code == protocol::CLOSE_CODE_REPLACED || code == protocol::CLOSE_CODE_ID_IN_USE) {
         // Two devices with one --uid. Or the worker still has the last run of this device, e.g.
         // after a power cut: it lets go once that connection misses its pings for 45 s.
-        ERROR_PRINT("Another connection to the Cloudflare worker uses --uid=%s. Give every device "
-                    "its own --uid. This device tries again in a while.",
-                    config_.uid.c_str());
-        StopPublishing();
-        publishing_ = false;
-        retry_count_ = std::max(retry_count_, 4); // 16 s, then 30 s
+        link_->OnIdInUse();
+        Stop();
     }
-
-    ScheduleReconnect(code != 0 ? "the worker closed the connection, " + std::to_string(code) +
-                                      " " + reason
-                                : reason);
 }
 
-void CloudflareService::ScheduleReconnect(const std::string &reason) {
-    if (stopped_ || reconnect_pending_) {
-        return;
-    }
-    reconnect_pending_ = true;
-    connection_++;
-    // The PeerConnection stays, so the stream goes on while reconnecting.
-    DropSocket(kCloseReconnecting, "reconnecting");
-
-    int delay = kMinReconnectDelaySec << std::min(retry_count_, 5);
-    delay = std::min(delay, kMaxReconnectDelaySec);
-    retry_count_++;
-
-    auto jitter_ms = std::rand() % 500;
-    ERROR_PRINT("Cloudflare worker connection failed (%s), reconnecting in %d.%03ds",
-                reason.c_str(), delay, jitter_ms);
-
-    reconnect_timer_.expires_after(std::chrono::milliseconds(delay * 1000 + jitter_ms));
-    reconnect_timer_.async_wait(
-        [weak_self = weak_from_this()](const boost::system::error_code &ec) {
-            auto self = weak_self.lock();
-            if (ec || !self) {
-                return;
-            }
-            self->StartConnection();
-        });
+void CloudflareSession::Stop() {
+    StopPublishing();
+    publishing_ = false;
 }
 
-void CloudflareService::DropSocket(int code, const std::string &reason) {
-    if (!socket_) {
-        return;
-    }
-    // Its callbacks belong to an older connection now and are ignored.
-    auto socket = std::move(socket_);
-    socket_ = nullptr;
-    socket->Close(code, reason);
+bool CloudflareSession::Send(const protocol::DeviceRequest &request) {
+    return link_->Send(request.SerializeAsString());
 }
 
-bool CloudflareService::Send(const protocol::DeviceRequest &request) {
-    if (!socket_ || !socket_->is_open()) {
-        DEBUG_PRINT("Not connected to the Cloudflare worker, a request is not sent.");
-        return false;
-    }
-    socket_->Send(request.SerializeAsString());
-    return true;
-}
-
-void CloudflareService::SendReady() {
+void CloudflareSession::SendReady() {
     ready_sent_ = true;
     protocol::DeviceRequest request;
     request.mutable_ready();
@@ -255,7 +79,7 @@ void CloudflareService::SendReady() {
 // Worker messages
 // -----------------------------------------------------------------------------
 
-void CloudflareService::OnMessage(const std::string &data) {
+void CloudflareSession::OnMessage(const std::string &data) {
     protocol::DeviceResponse response;
     if (!response.ParseFromString(data)) {
         DEBUG_PRINT("Ignored a worker message that is not a DeviceResponse.");
@@ -293,8 +117,8 @@ void CloudflareService::OnMessage(const std::string &data) {
     }
 }
 
-void CloudflareService::OnJoined(const protocol::DeviceJoined &joined) {
-    retry_count_ = 0;
+void CloudflareSession::OnJoined(const protocol::DeviceJoined &joined) {
+    link_->OnJoined();
 
     ice_servers_.clear();
     for (const auto &item : joined.ice_servers()) {
@@ -320,15 +144,14 @@ void CloudflareService::OnJoined(const protocol::DeviceJoined &joined) {
     if (joined.state() == protocol::DEVICE_STATE_SLEEPING) {
         INFO_PRINT("The worker ended the publication while the device was away. Stopping the "
                    "stream.");
-        StopPublishing();
-        publishing_ = false;
+        Stop();
     } else if (peer_ && peer_->is_connected()) {
         // `ready` may have been lost with the old connection.
         SendReady();
     }
 }
 
-void CloudflareService::OnWake() {
+void CloudflareSession::OnWake() {
     if (publishing_) {
         // The worker repeats a wake when `ready` did not come in time.
         INFO_PRINT("The worker asked to publish again. Starting over.");
@@ -339,7 +162,7 @@ void CloudflareService::OnWake() {
     StartPublishing();
 }
 
-void CloudflareService::OnAnswer(const protocol::PublishAnswer &answer) {
+void CloudflareSession::OnAnswer(const protocol::PublishAnswer &answer) {
     unanswered_ = std::max(0, unanswered_ - 1);
     if (!peer_ || !offer_sent_ || unanswered_ > 0) {
         DEBUG_PRINT("Ignored the answer to an older offer (generation %u).", answer.generation());
@@ -350,15 +173,14 @@ void CloudflareService::OnAnswer(const protocol::PublishAnswer &answer) {
     peer_->SetRemoteSdp(answer.sdp(), "answer");
 }
 
-void CloudflareService::OnSleep() {
+void CloudflareSession::OnSleep() {
     if (publishing_) {
         INFO_PRINT("Nobody is watching. Stopping the Cloudflare stream.");
     }
-    StopPublishing();
-    publishing_ = false;
+    Stop();
 }
 
-void CloudflareService::OnError(const protocol::SignalError &error) {
+void CloudflareSession::OnError(const protocol::SignalError &error) {
     auto where = error.request().empty() ? std::string() : " for " + error.request();
     ERROR_PRINT("The Cloudflare worker reported %s%s: %s",
                 protocol::ErrorCode_Name(error.code()).c_str(), where.c_str(),
@@ -374,14 +196,13 @@ void CloudflareService::OnError(const protocol::SignalError &error) {
     }
     if (error.code() == protocol::ERROR_CODE_WAKE_STALE) {
         // The worker sends a new wake if someone still watches.
-        StopPublishing();
-        publishing_ = false;
+        Stop();
     } else {
         RetryPublishing("the worker could not publish the offer", kPublishRetrySec);
     }
 }
 
-void CloudflareService::OnChannels(const protocol::DeviceChannels &channels) {
+void CloudflareSession::OnChannels(const protocol::DeviceChannels &channels) {
     if (!peer_ || generation_ == 0 || unanswered_ > 0) {
         DEBUG_PRINT("Ignored data channels for an older offer.");
         return;
@@ -399,7 +220,7 @@ void CloudflareService::OnChannels(const protocol::DeviceChannels &channels) {
     INFO_PRINT("Opened the data channels (generation %u).", generation_);
 }
 
-void CloudflareService::OnControl(const protocol::ControlChanged &control) {
+void CloudflareSession::OnControl(const protocol::ControlChanged &control) {
     std::string controller;
     if (control.has_controller()) {
         INFO_PRINT("Cloudflare viewer %s/%s controls this device.",
@@ -408,19 +229,10 @@ void CloudflareService::OnControl(const protocol::ControlChanged &control) {
     } else {
         INFO_PRINT("No Cloudflare viewer controls this device.");
     }
-    // The worker repeats it on reconnect, so only a change counts.
-    if (controller == controller_) {
-        return;
-    }
-    auto previous = std::exchange(controller_, controller);
     if (peer_) {
-        peer_->SetAsker(controller_);
+        peer_->SetAsker(controller);
     }
-    // Only the controller may ask, so losing control is leaving.
-    auto *sink = peer_factory_ ? peer_factory_->GetRequestSink() : nullptr;
-    if (sink && !previous.empty()) {
-        sink->OnAskerGone(previous);
-    }
+    link_->SetController(controller);
 }
 
 // -----------------------------------------------------------------------------
@@ -429,7 +241,7 @@ void CloudflareService::OnControl(const protocol::ControlChanged &control) {
 
 // The viewers' voices changed: the SFU's offer for this PeerConnection. The peer answers it, and
 // the audio device plays what arrives, as with a viewer's microphone over MQTT.
-void CloudflareService::OnVoicesOffer(const protocol::SubscribeOffer &offer) {
+void CloudflareSession::OnVoicesOffer(const protocol::SubscribeOffer &offer) {
     if (!peer_ || generation_ == 0 || unanswered_ > 0) {
         DEBUG_PRINT("Ignored an offer for an older publication.");
         return;
@@ -438,7 +250,7 @@ void CloudflareService::OnVoicesOffer(const protocol::SubscribeOffer &offer) {
     peer_->SetRemoteSdp(offer.sdp(), "offer");
 }
 
-void CloudflareService::StartPublishing() {
+void CloudflareSession::StartPublishing() {
     StopPublishing();
     auto publication = publication_;
 
@@ -463,7 +275,7 @@ void CloudflareService::StartPublishing() {
         RetryPublishing("could not create the PeerConnection", kPublishRetrySec);
         return;
     }
-    peer_->SetAsker(controller_);
+    peer_->SetAsker(link_->controller());
 
     // Any channel puts an m=application section in the offer. The worker sends the ids of
     // _lossy, _reliable and reply after the answer.
@@ -486,7 +298,7 @@ void CloudflareService::StartPublishing() {
             }
             net::post(self->ioc_, [weak_self, publication, sdp]() {
                 auto self = weak_self.lock();
-                if (!self || self->stopped_ || publication != self->publication_) {
+                if (!self || publication != self->publication_) {
                     return;
                 }
                 protocol::DeviceRequest request;
@@ -513,7 +325,7 @@ void CloudflareService::StartPublishing() {
         }
         net::post(self->ioc_, [weak_self, publication, request]() mutable {
             auto self = weak_self.lock();
-            if (!self || self->stopped_ || publication != self->publication_) {
+            if (!self || publication != self->publication_) {
                 return;
             }
             if (request.offer().tracks().empty()) {
@@ -537,7 +349,7 @@ void CloudflareService::StartPublishing() {
         }
         net::post(self->ioc_, [weak_self, publication, state]() {
             auto self = weak_self.lock();
-            if (!self || self->stopped_ || publication != self->publication_) {
+            if (!self || publication != self->publication_) {
                 return;
             }
             self->OnPeerState(state);
@@ -548,7 +360,7 @@ void CloudflareService::StartPublishing() {
     MonitorPeer(publication);
 }
 
-void CloudflareService::StopPublishing() {
+void CloudflareSession::StopPublishing() {
     publication_++;
     health_timer_.cancel();
     retry_timer_.cancel();
@@ -565,7 +377,7 @@ void CloudflareService::StopPublishing() {
     peer_down_since_ = {};
 }
 
-void CloudflareService::RetryPublishing(const std::string &reason, int delay_sec) {
+void CloudflareSession::RetryPublishing(const std::string &reason, int delay_sec) {
     if (!publishing_) {
         return;
     }
@@ -577,14 +389,14 @@ void CloudflareService::RetryPublishing(const std::string &reason, int delay_sec
     retry_timer_.expires_after(std::chrono::seconds(delay_sec));
     retry_timer_.async_wait([weak_self = weak_from_this()](const boost::system::error_code &ec) {
         auto self = weak_self.lock();
-        if (ec || !self || self->stopped_ || !self->publishing_) {
+        if (ec || !self || !self->publishing_) {
             return;
         }
         self->StartPublishing();
     });
 }
 
-void CloudflareService::OnPeerState(PeerState state) {
+void CloudflareSession::OnPeerState(PeerState state) {
     if (state == PeerState::kConnected) {
         peer_was_connected_ = true;
         peer_down_since_ = {};
@@ -597,12 +409,12 @@ void CloudflareService::OnPeerState(PeerState state) {
     }
 }
 
-void CloudflareService::MonitorPeer(uint64_t publication) {
+void CloudflareSession::MonitorPeer(uint64_t publication) {
     health_timer_.expires_after(std::chrono::seconds(kHealthIntervalSec));
     health_timer_.async_wait(
         [weak_self = weak_from_this(), publication](const boost::system::error_code &ec) {
             auto self = weak_self.lock();
-            if (ec || !self || self->stopped_ || publication != self->publication_) {
+            if (ec || !self || publication != self->publication_) {
                 return;
             }
 

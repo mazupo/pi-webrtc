@@ -10,7 +10,8 @@ add_library(${PROJECT_NAME}
     mqtt_service.cpp
     http_client.cpp
     websocket_client.cpp
-    cloudflare_service.cpp
+    cloudflare_session.cpp
+    sfu_service.cpp
     whep_service.cpp
 )
 

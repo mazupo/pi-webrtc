@@ -15,9 +15,8 @@
 
 // One WebSocket connection (ws:// or wss://). Messages are binary frames.
 //
-// It sends a text `ping` every 15 s and closes itself when nothing arrives for 35 s, so a
-// half-open connection is noticed even when the server vanished without closing it. The server
-// is expected to answer `pong`; text frames are consumed here and never reach OnMessage.
+// It closes itself when nothing arrives for a while, so a half-open connection is noticed.
+// Text frames never reach OnMessage.
 //
 // A client is good for one connection. To reconnect, create a new one. Every method must be
 // called on the io_context thread, and every callback runs there.
@@ -42,6 +41,8 @@ class WebSocketClient : public std::enable_shared_from_this<WebSocketClient> {
     void Open(const std::string &url);
     // Queues a binary frame. Frames sent before the connection opens are dropped.
     void Send(std::string data);
+    // Once open. The server's answer to each ping keeps the connection alive.
+    void StartPing(std::string frame, bool text, int interval_sec, int timeout_sec);
     // Sends the queued frames, then a close frame. OnClose fires with this code.
     void Close(int code = 1000, const std::string &reason = "");
     bool is_open() const { return open_ && !closing_ && !finished_; }
@@ -63,6 +64,10 @@ class WebSocketClient : public std::enable_shared_from_this<WebSocketClient> {
         bool text;
     };
     std::deque<Frame> write_queue_;
+
+    Frame ping_;
+    int ping_interval_sec_ = 0;
+    int silence_timeout_sec_ = 35;
 
     std::string host_;
     std::string host_header_;
