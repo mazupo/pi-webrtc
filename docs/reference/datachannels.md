@@ -9,9 +9,9 @@ pi-webrtc uses two WebRTC DataChannels for commands, file transfers and IPC mess
 | `_reliable` | yes | reliable | Commands, their answers, and IPC messages that must arrive |
 | `_lossy` | no | may drop messages | IPC messages where old data can be dropped |
 
-MQTT, LiveKit and Cloudflare open both channels. WHEP carries no DataChannel. Commands work without `--enable-ipc`. IPC messages need it: see [IPC messages](../integrations/ipc.md).
+MQTT and an SFU open both channels. WHEP carries no DataChannel. Commands work without `--enable-ipc`. IPC messages need it: see [IPC messages](../integrations/ipc.md).
 
-With Cloudflare, the device also opens `reply`. Only the viewer that controls the device gets it.
+On Mazupo Cloud, the device also opens `reply` for its answers. Only the viewer that controls the device gets it.
 
 Use client-sdk-js 5 or later. Older versions send commands on the `command` channel, which pi-webrtc no longer opens.
 
@@ -20,8 +20,7 @@ Use client-sdk-js 5 or later. Older versions send commands on the `command` chan
 Only the client that sent a command gets the answer:
 
 - **MQTT:** each viewer has its own connection.
-- **LiveKit:** the device sends the answer to that viewer only. Every viewer in the room can send commands. If the room has more than one device, send each command to one device with `destination_identities`, or every device runs it.
-- **Cloudflare:** only the viewer that controls the device can send commands. The answers come on `reply`.
+- **SFU:** only the viewer that controls the device can send commands.
 
 ## Which goes first
 
@@ -46,7 +45,7 @@ Every request has a `request_id`. The device puts the same id on its answer, so 
 
 An answer can get lost while the device reconnects. If no answer comes in a few seconds, send the request again.
 
-A snapshot or file part fails with the reason `busy` while 4 MiB of snapshots and file parts already wait to go out. With LiveKit, all viewers share this limit. Wait a moment, then ask again.
+A snapshot or file part fails with the reason `busy` while 4 MiB of snapshots and file parts already wait to go out. Wait a moment, then ask again.
 
 ### Download a file
 

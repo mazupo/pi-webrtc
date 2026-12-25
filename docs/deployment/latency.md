@@ -4,7 +4,7 @@ This page shows how long video takes from the camera to the viewer's screen ("gl
 
 ## Results
 
-Measured on 2026-12-03 (1080p on 2026-12-04) with pi-webrtc v4.1.0, through [Cloudflare Realtime](../signaling/sfu.md#cloudflare-realtime) (`--use-cloudflare`).
+Measured on 2026-12-03 (1080p on 2026-12-04) with pi-webrtc v4.1.0, through an [SFU](../signaling/sfu.md) on Mazupo Cloud (Cloudflare Realtime).
 
 | Resolution | Frame rate | Average | Most frames |
 |---|---|---|---|

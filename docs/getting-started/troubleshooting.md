@@ -9,9 +9,9 @@ Fixes for the most common problems. If you are still stuck, [open an issue](http
 | `cannot execute binary file`, or a missing `.so` library | The release does not match your OS. Check your OS with `cat /etc/os-release` (Pi) or `head -n 1 /etc/nv_tegra_release` (Jetson). Then download the matching file. |
 | `E: Unable to locate package libavformat61` | Your Pi does not run Trixie. Package names change with each OS release. |
 | `--uid is required.` | Add `--uid=<any-name>`. Every mode needs it. |
-| `No signaling service is running.` | Turn on at least one of `--use-whep`, `--use-mqtt`, `--use-livekit` or `--use-cloudflare`. |
-| `--cloudflare-room is required when --use-cloudflare is specified.` | Add `--cloudflare-room=<room>`. Viewers watch a room. See [Cloudflare Realtime](../signaling/sfu.md#cloudflare-realtime). |
-| `Another connection to the Cloudflare worker uses --uid=...` | Two devices use the same `--uid`. Change one of them. Right after a power cut, wait a minute. |
+| `No signaling service is running.` | Turn on at least one of `--use-whep`, `--use-mqtt` or `--use-sfu`. After an upgrade from pi-webrtc 4, [rename the SFU options](https://mazupo.com/docs/client-sdk-js/migrating-from-4x#on-the-device). |
+| `--sfu-room is required when --use-sfu is specified.` | Add `--sfu-room=<room>`. Viewers watch a room. See [SFU](../signaling/sfu.md). |
+| `Another connection to the SFU server uses --uid=...` | Two devices use the same `--uid`. Change one of them. Right after a power cut, wait a minute. |
 | The WHEP player shows nothing | Open the player with `http://`, not `https://`. If the browser asks to access devices on your local network, click **Allow**. |
 | A USB camera shows no picture, or a broken picture | Use a format that the camera supports. List the formats with `v4l2-ctl -d /dev/videoN --list-formats-ext`, then set `--v4l2-format`, for example `--v4l2-format=mjpeg`. |
 | `libcamera:0` fails on a Jetson | A Jetson has no libcamera. Use `libargus:<id>` for a CSI camera, or `v4l2:<id>` for a USB camera. |

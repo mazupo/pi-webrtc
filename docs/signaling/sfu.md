@@ -6,20 +6,13 @@ An SFU (Selective Forwarding Unit) lets many people watch one device. The device
 
 With MQTT or WHEP, each viewer connects to the device directly. More viewers means more connections, more upload bandwidth and more encoding work on the device. With an SFU, the device does the same work for one viewer or for many.
 
-pi-webrtc supports two SFUs:
-
-- [Cloudflare Realtime](#cloudflare-realtime): rooms on [Mazupo Cloud](https://cloud.mazupo.com). Start with the Free plan.
-- [LiveKit](#livekit): host it yourself, or use LiveKit Cloud.
-
-![SFU cloud service](https://github.com/user-attachments/assets/e41bcd7b-7c84-4837-88c2-820b20c094d4)
-
 ## Video quality
 
 The SFU forwards the stream as it is, so every viewer gets the same quality. Set the highest bitrate on the device with [`--max-bitrate`](../reference/configuration.md#webrtc). When the upload is slow, pi-webrtc lowers the resolution and keeps the frame rate.
 
-## Cloudflare Realtime
+## Mazupo Cloud
 
-[Mazupo Cloud](https://cloud.mazupo.com) runs the rooms on Cloudflare. Each device has its own key. You watch, share and manage the rooms in the browser.
+[Mazupo Cloud](https://cloud.mazupo.com) runs the rooms. Start with the Free plan. Each device has its own key. You watch, share and manage the rooms in the browser.
 
 The device streams only while someone watches:
 
@@ -46,28 +39,28 @@ These lines of the config.yml connect the device:
 
 ```yaml
 uid: my-pi
-use-cloudflare: true
-api-url: https://api.mazupo.com/sfu
-api-key: mzd_...
-cloudflare-room: [my-pi]
+use-sfu: true
+sfu-url: https://api.mazupo.com/sfu
+sfu-key: mzd_...
+sfu-room: [my-pi]
 ```
 
 - `uid`: the device ID. Each device needs its own.
-- `api-key`: the device's key. Keep it private. If it leaks, rotate it on **Devices**.
-- `cloudflare-room`: the rooms the device joins, up to 4.
+- `sfu-key`: the device's key. Keep it private. If it leaks, rotate it on **Devices**.
+- `sfu-room`: the rooms the device joins, up to 4.
 
 ### 2. Watch
 
 - On **Rooms**, select **Open** next to a room.
 - To show a room to someone without an account, select **Share** and turn on its link.
-- For your own page, create a viewer key on **Connect**, and use the [JS SDK](https://mazupo.com/docs/client-sdk-js/guides/cloudflare).
+- For your own page, create a viewer key on **Connect**, and use the [JS SDK](https://mazupo.com/docs/client-sdk-js/guides/rooms).
 
 ### Rooms
 
 A viewer joins one room and sees every device in it. To let someone watch only one device, give that device a room of its own:
 
 ```yaml
-cloudflare-room: [front-yard, cam-1-only]
+sfu-room: [front-yard, cam-1-only]
 ```
 
 You can also add a room on **Rooms**, with **Add room**, and pick its devices there. A device joins the rooms in its config.yml first.
@@ -89,48 +82,10 @@ Viewers in a room can talk to each other, and the device plays their voices on i
 - With `--no-audio`, the device plays nothing.
 - Keep the speaker away from the microphone. Otherwise the viewers hear themselves.
 
-## LiveKit
+## Change networks
 
-### Free test server
-
-| URL | API key |
-| --- | --- |
-| `wss://api.mazupo.com` | `APIWnQTs4tmUZvA` |
-
-> [!WARNING]
-> This shared test server will be turned off. For your own rooms, run your own LiveKit server, or use [Mazupo Cloud](#cloudflare-realtime).
-
-### 1. Run on the device
-
-```bash
-./pi-webrtc --camera=libcamera:0 \
-    --fps=30 \
-    --width=1920 \
-    --height=1080 \
-    --uid=your-display-name \
-    --use-livekit \
-    --livekit-url=wss://api.mazupo.com \
-    --livekit-key=APIWnQTs4tmUZvA \
-    --livekit-room=the-room-name
-```
-
-- `--livekit-url`: the SFU address. Use `wss://` for TLS, or `ws://` without TLS.
-- `--livekit-key`: the LiveKit API key.
-- `--livekit-room`: the room to publish to.
-- `--uid`: the name of the device in the room.
-- [`--livekit-secret`](../pro.md#pro-features) (pi-webrtc Pro): creates the LiveKit access token on the device, so you do not need a token server.
-
-Anyone who joins the same room can watch the stream. With `--enable-ipc`, IPC messages from the device also go to everyone in the room.
-
-Viewers in the room can talk. The device plays their voices only with `--enable-ipc`, and then it also gets the other devices' video and audio. See [Two-way audio](../media/audio.md#what-works-where).
-
-### 2. Join the room
-
-See [Play through the LiveKit SFU](https://mazupo.com/docs/client-sdk-js/guides/livekit).
+When the device changes networks, for example from Wi-Fi to Ethernet, it connects again by itself. The video and control are usually back in about 1 second.
 
 ## Commands
 
-SFU viewers can take snapshots, control recording and the camera, and download files, as over MQTT. Only the viewer that sent a command gets the answer. See [DataChannels](../reference/datachannels.md).
-
-- **Cloudflare:** only the viewer that controls the device can send commands.
-- **LiveKit:** every viewer in the room can send commands.
+The viewer that controls the device can take snapshots, control recording and the camera, and download files, as over MQTT. Only that viewer gets the answers. See [DataChannels](../reference/datachannels.md).

@@ -30,7 +30,7 @@ A single binary that streams a camera from a Raspberry Pi or Jetson to a browser
 | --- | --- |
 | **[WHEP](./docs/signaling/whep.md)** | Playback with any standard WebRTC player |
 | **[MQTT](./docs/signaling/mqtt.md)** | Peer-to-peer from anywhere, with device control |
-| **[SFU](./docs/signaling/sfu.md)** | Many viewers at once via [LiveKit](https://livekit.com) or [Cloudflare Realtime](https://developers.cloudflare.com/realtime/sfu/) |
+| **[SFU](./docs/signaling/sfu.md)** | Many viewers at once, in the rooms of [Mazupo Cloud](https://cloud.mazupo.com) |
 
 Several signaling options can run at the same time. See [Signaling](./docs/signaling/README.md).
 
@@ -67,7 +67,7 @@ USB cameras (V4L2) and [RTSP streams](./docs/media/rtsp.md) work on both platfor
 
 ## pi-webrtc Pro
 
-pi-webrtc Pro adds object detection and tracking on Jetson, all cameras in one process, and LiveKit without a token server. It comes with every paid plan of [Mazupo Cloud](https://cloud.mazupo.com). See [pi-webrtc Pro](./docs/pro.md).
+pi-webrtc Pro adds object detection and tracking on Jetson, and all cameras in one process. It comes with every paid plan of [Mazupo Cloud](https://cloud.mazupo.com). See [pi-webrtc Pro](./docs/pro.md).
 
 ## License
 
