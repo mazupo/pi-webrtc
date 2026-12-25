@@ -85,8 +85,7 @@ class GamepadTeleop(Node):
         if not snapshot or time.monotonic_ns() - snapshot["device_monotonic_ns"] > STALE_NS:
             return twist
 
-        pads = snapshot["gamepads"]
-        pad = pads.get(self.args.gamepad) if self.args.gamepad else next(iter(pads.values()), None)
+        pad = snapshot["gamepad"]
         if pad is None:
             return twist
         if self.args.deadman and self.args.deadman not in pad.get("pressed", []):
@@ -111,7 +110,6 @@ def main():
     parser.add_argument("--max-linear", type=float, default=0.5, help="Forward speed at full stick, in m/s")
     parser.add_argument("--max-angular", type=float, default=1.0, help="Turn speed at full stick, in rad/s")
     parser.add_argument("--deadman", default="rb", help='Button to hold while driving; "" to drive without one')
-    parser.add_argument("--gamepad", default="", help="Gamepad key to follow; empty follows the first one")
     parser.add_argument("--rate", type=float, default=20.0, help="Publish rate, in Hz")
     args, _ = parser.parse_known_args()
 

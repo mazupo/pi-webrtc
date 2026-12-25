@@ -30,16 +30,17 @@ To drive a ROS 2 robot with the gamepad, see [ROS](ros.md#drive-the-robot-with-a
 
 ## Snapshots
 
-Each line holds the latest state of every connected gamepad:
+Each line holds the latest state of the gamepad that drives:
 
 ```json
-{"device_monotonic_ns":81234567890123,"gamepads":{"alice":{"sequence":1234,"timestamp":{"monotonic_ns":5023000000},"left_x":0.12,"left_y":-0.5,"right_x":0.0,"right_y":0.0,"left_trigger":0.0,"right_trigger":0.87,"buttons":129,"pressed":["a","rt"],"standard_mapping":true}}}
+{"device_monotonic_ns":81234567890123,"gamepad":{"sender":"alice","sequence":1234,"timestamp":{"monotonic_ns":5023000000},"left_x":0.12,"left_y":-0.5,"right_x":0.0,"right_y":0.0,"left_trigger":0.0,"right_trigger":0.87,"buttons":129,"pressed":["a","rt"],"standard_mapping":true}}
 ```
 
 | Field | Description |
 | --- | --- |
 | `device_monotonic_ns` | When pi-webrtc made this snapshot, on the device's monotonic clock. Python's `time.monotonic_ns()` reads the same clock. |
-| `gamepads` | One entry per sender. Empty when no gamepad is sending. |
+| `gamepad` | The gamepad, or `null` when nobody drives. |
+| `sender` | Who drives. A new name means that someone else took over. |
 | `sequence` | The sender's report counter. A gap means some snapshots were dropped. |
 | `timestamp.monotonic_ns` | The browser's timestamp, when it sends one. Do not compare it with `device_monotonic_ns`. |
 | `left_x`, `left_y`, `right_x`, `right_y` | Sticks, from -1 to 1. `+y` is down. |
@@ -48,7 +49,9 @@ Each line holds the latest state of every connected gamepad:
 | `pressed` | The names of the pressed standard buttons (bits 0 to 16). |
 | `standard_mapping` | `false` when the browser does not know the standard layout. Then the button names may not match the real buttons. |
 
-The key of each gamepad is the peer id that pi-webrtc gives each MQTT client, or the LiveKit participant identity. It stays the same across WebRTC reconnects within `--peer-timeout`.
+Only one gamepad drives at a time. Over an SFU, it is the gamepad of the viewer in control. Over MQTT, it is the first one to send. Others are ignored until it is gone.
+
+If your program reads slowly, it can miss the `null` between two drivers. Watch `sender` to see a change.
 
 New fields may be added in later releases, so ignore fields that you do not know.
 
@@ -78,6 +81,6 @@ The browser uses the W3C standard gamepad mapping when it can.
 
 ## Disconnects and old input
 
-- A gamepad is removed as soon as pi-webrtc closes its connection.
-- It is also removed when no input arrives from it for 500 ms. For example, the browser tab is in the background, the gamepad is unplugged, or the network is down.
+- The gamepad is removed as soon as its viewer gives up control, or its connection closes.
+- After 500 ms without input, another gamepad can take over. For example, the browser tab is in the background, the gamepad is unplugged, or the network is down.
 - When nobody is sending, no new snapshot is made. Check the age of the last one, `time.monotonic_ns() - device_monotonic_ns`, against your own limit.

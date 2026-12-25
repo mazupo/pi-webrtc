@@ -95,7 +95,6 @@ Test with the wheels off the ground first.
 | `--max-linear` | `0.5` | Forward speed at full stick, in m/s |
 | `--max-angular` | `1.0` | Turn speed at full stick, in rad/s |
 | `--deadman` | `rb` | The button to hold while driving. `""` drives without one. |
-| `--gamepad` | first gamepad | Which gamepad to follow, by its key. See [Gamepad](gamepad.md#snapshots). |
 | `--rate` | `20` | How often to publish, in Hz |
 
 ## Why a virtual camera, not RTSP

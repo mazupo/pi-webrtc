@@ -38,10 +38,11 @@ double ClampForJson(float value, float lo, float hi) {
     return out;
 }
 
-nlohmann::ordered_json ToJson(const protocol::InputReport &report) {
+nlohmann::ordered_json ToJson(const std::string &sender, const protocol::InputReport &report) {
     const auto &pad = report.gamepad();
 
     nlohmann::ordered_json state;
+    state["sender"] = sender;
     state["sequence"] = report.sequence();
     if (report.has_timestamp()) {
         auto &timestamp = state["timestamp"];
@@ -79,7 +80,7 @@ GamepadEndpoint::GamepadEndpoint(const std::string &socket_path)
 
 void GamepadEndpoint::Start() {
     {
-        // Clients that connect before any input still get `{"gamepads":{}}`.
+        // Clients that connect before any input still get `{"gamepad":null}`.
         std::lock_guard<std::mutex> lock(mutex_);
         PublishLocked(Clock::now());
     }
@@ -89,6 +90,10 @@ void GamepadEndpoint::Start() {
 void GamepadEndpoint::Stop() { server_->Stop(); }
 
 void GamepadEndpoint::Write(const std::string &remote_id, const std::string &payload) {
+    // Late input of a viewer who gave up control.
+    if (remote_id.empty()) {
+        return;
+    }
     protocol::InputReport report;
     if (!report.ParseFromString(payload) || !report.has_gamepad()) {
         DEBUG_PRINT("Dropping %zu bytes of non-gamepad input from '%s'", payload.size(),
@@ -98,44 +103,30 @@ void GamepadEndpoint::Write(const std::string &remote_id, const std::string &pay
 
     auto now = Clock::now();
     std::lock_guard<std::mutex> lock(mutex_);
-    auto &gamepad = gamepads_[remote_id];
-    gamepad.last_received = now;
-    gamepad.state = ToJson(report);
-
-    PruneLocked(now);
+    if (!state_.is_null() && state_["sender"] != remote_id && now - last_received_ <= kTimeout) {
+        DEBUG_PRINT("Ignoring gamepad '%s': another one drives", remote_id.c_str());
+        return;
+    }
+    state_ = ToJson(remote_id, report);
+    last_received_ = now;
     PublishLocked(now);
 }
 
 void GamepadEndpoint::OnRemoteClosed(const std::string &remote_id) {
-    auto now = Clock::now();
     std::lock_guard<std::mutex> lock(mutex_);
-    if (gamepads_.erase(remote_id) == 0) {
+    if (state_.is_null() || state_["sender"] != remote_id) {
         return;
     }
     DEBUG_PRINT("Gamepad '%s' closed", remote_id.c_str());
-    PruneLocked(now);
-    PublishLocked(now);
-}
-
-void GamepadEndpoint::PruneLocked(Clock::time_point now) {
-    for (auto it = gamepads_.begin(); it != gamepads_.end();) {
-        if (now - it->second.last_received > kTimeout) {
-            DEBUG_PRINT("Gamepad '%s' went silent", it->first.c_str());
-            it = gamepads_.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    state_ = nullptr;
+    PublishLocked(Clock::now());
 }
 
 void GamepadEndpoint::PublishLocked(Clock::time_point now) {
     nlohmann::ordered_json snapshot;
     snapshot["device_monotonic_ns"] = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
-    auto &pads = snapshot["gamepads"] = nlohmann::ordered_json::object();
-    for (const auto &[remote_id, gamepad] : gamepads_) {
-        pads[remote_id] = gamepad.state;
-    }
+    snapshot["gamepad"] = state_;
 
     // Replace, not throw, on an identity that is not valid UTF-8.
     auto line = snapshot.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace);
