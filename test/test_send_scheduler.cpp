@@ -399,17 +399,18 @@ void TestDropQueued() {
     auto reply = AddSink(scheduler, log);
     auto other = AddSink(scheduler, log);
 
-    scheduler.Enqueue(reply.get(), SendPriority::High, Message("r1"));
-    scheduler.Enqueue(reply.get(), SendPriority::Low, Message("r2", 100), "s");
+    scheduler.Enqueue(reply.get(), SendPriority::High, Message("h"));
+    scheduler.Enqueue(reply.get(), SendPriority::Medium, Message("m"));
+    scheduler.Enqueue(reply.get(), SendPriority::Low, Message("r1", 100), "s");
     scheduler.Enqueue(other.get(), SendPriority::Low, Message("o1"), "t");
     scheduler.DropQueued(reply.get());
     Check(scheduler.Queued(reply.get()) == 0, "clears its count");
 
-    scheduler.Enqueue(reply.get(), SendPriority::Low, Message("r3"), "s");
+    scheduler.Enqueue(reply.get(), SendPriority::Low, Message("r2"), "s");
     Release(scheduler, blocker);
-    WaitForWrites(log, 3);
+    WaitForWrites(log, 5);
     std::this_thread::sleep_for(20ms);
-    Check(log.Tags() == "F o1 r3", "drops only what waited, and keeps the sink: " + log.Tags());
+    Check(log.Tags() == "F h m o1 r2", "drops only the waiting Low, keeps the sink: " + log.Tags());
     scheduler.Stop();
 }
 

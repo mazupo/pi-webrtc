@@ -2,7 +2,9 @@
 #define RTC_PEER_H_
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
+#include <set>
 #include <vector>
 
 #include <api/data_channel_interface.h>
@@ -102,6 +104,8 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     using OnConnectionStateFunc =
         std::function<void(webrtc::PeerConnectionInterface::PeerConnectionState state)>;
 
+    using OnServerMessageFunc = std::function<void(const std::string &text)>;
+
     static webrtc::scoped_refptr<RtcPeer> Create(PeerConfig config);
 
     RtcPeer(PeerConfig config);
@@ -122,7 +126,11 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     void SetEndpointRegistry(std::shared_ptr<EndpointRegistry> registry);
     void OnExpired(OnExpiredFunc func);
     void OnConnectionState(OnConnectionStateFunc func);
+    // LiveKit: the server says who may watch and control.
+    void OnServerMessage(OnServerMessageFunc func);
     std::vector<webrtc::scoped_refptr<webrtc::RtpTransceiverInterface>> LocalTracks() const;
+    // Stops or starts encoding. The tracks stay published.
+    void SetSending(bool on);
     std::shared_ptr<RtcChannel> CreateDataChannel(ChannelRole role,
                                                   std::optional<int> id = std::nullopt);
     std::shared_ptr<RtcChannel> GetChannel(ChannelRole role) const;
@@ -132,9 +140,11 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     // Answers on `peer`'s channels: LiveKit gets requests on one connection and answers on the
     // other.
     void AnswerThrough(webrtc::scoped_refptr<RtcPeer> peer);
-    // Cloudflare: the controller, who all requests come from. While it is empty, requests are
-    // dropped. A new one drops the answers still waiting on reply.
+    // Over an SFU: the controller, the only one who may ask. While it is empty, requests wait. A
+    // new one drops the answers still waiting. Without an SFU it is this peer's id.
     void SetAsker(const std::string &asker);
+    // LiveKit: the viewers who get IPC from the device.
+    void SetIpcViewers(std::set<std::string> viewers);
     bool RestartIce(std::string ice_ufrag, std::string ice_pwd);
 
     // SignalingMessageObserver implementation.
@@ -169,6 +179,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
                                            webrtc::scoped_refptr<webrtc::DataChannelInterface> dc);
     void TerminateChannels();
     void HandleRequest(const protocol::Packet &packet, const std::string &remote_id);
+    std::shared_ptr<RtcChannel> AnswerChannel() const;
 
     struct PendingIceCandidate {
         std::string sdp_mid;
@@ -190,6 +201,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     std::atomic<bool> is_negotiating_ = false;
     OnExpiredFunc on_expired_fn_ = nullptr;
     OnConnectionStateFunc on_connection_state_fn_ = nullptr;
+    OnServerMessageFunc on_server_message_fn_ = nullptr;
     webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> connect_deadline_safety_;
     webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> sdp_emit_safety_;
 
@@ -204,8 +216,14 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     std::shared_ptr<SendScheduler> scheduler_ = std::make_shared<SendScheduler>();
     RequestSink *request_sink_ = nullptr;
     webrtc::scoped_refptr<RtcPeer> answer_peer_;
-    std::mutex asker_mutex_;
-    std::string asker_;
+    // While not sending, the track of each sender.
+    std::vector<std::pair<webrtc::scoped_refptr<webrtc::RtpSenderInterface>,
+                          webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface>>>
+        paused_;
+    // Requests that came before the server named the controller, and when. Used on the signaling
+    // thread.
+    std::vector<std::pair<protocol::Packet, std::chrono::steady_clock::time_point>> early_requests_;
+    const std::shared_ptr<ChannelAudience> audience_ = std::make_shared<ChannelAudience>();
     webrtc::scoped_refptr<webrtc::PeerConnectionInterface> peer_connection_;
     webrtc::VideoSinkInterface<webrtc::VideoFrame> *custom_video_sink_;
 };

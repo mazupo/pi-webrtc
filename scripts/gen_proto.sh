@@ -4,11 +4,11 @@ PROTO_OUT_DIR=proto
 LIVEKIT_PROTO_DIR=external/livekit-protocol/protobufs
 APP_PROTO_DIR=external/protocol/protos
 
-# only DataPacket is used from livekit, so generate it and its imports instead of
-# the whole protobufs tree (parts of which need psrpc include paths we do not have)
+# only the parts we use: others need psrpc, which we do not have
 LIVEKIT_PROTOS=(
   livekit_models.proto
   livekit_metrics.proto
+  livekit_rtc.proto
   logger/options.proto
 )
 

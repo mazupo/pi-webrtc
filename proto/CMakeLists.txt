@@ -67,6 +67,7 @@ endmacro()
 set(LIVEKIT_PROTOS
   livekit_models.proto
   livekit_metrics.proto
+  livekit_rtc.proto
   logger/options.proto
 )
 foreach(livekit_proto ${LIVEKIT_PROTOS})

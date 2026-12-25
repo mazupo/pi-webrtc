@@ -70,8 +70,8 @@ constexpr int RoleId(ChannelRole role) {
 // backend, and RtcPeer applies that.
 webrtc::DataChannelInit RoleInit(ChannelRole role);
 
-// Bulk content is split at this size before being wrapped in a Stream.Chunk. With framing,
-// it fits in one LiveKit data packet (15 KiB).
+// Bulk content is split at this size before being wrapped in a Stream.Chunk. LiveKit passes
+// packets of up to 64 KB, with the framing and who gets them.
 inline constexpr size_t kStreamChunkSize = 14 * 1024;
 
 // What every data channel shares: framing, stream writing, and sending through the peer's
@@ -97,6 +97,7 @@ class RtcChannel : public webrtc::DataChannelObserver,
     bool IsOpen() const final;
     // Bytes of answers (not IPC) still waiting to be written.
     uint64_t Queued() const;
+    void DropQueued();
 
     void Terminate();
 

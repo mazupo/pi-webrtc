@@ -31,6 +31,7 @@ class SfuService : public SignalingService,
     bool Send(const std::string &data) override;
     void StartPing(const std::string &frame, bool text, int interval_sec, int timeout_sec) override;
     void OnJoined() override;
+    void Reconnect(const std::string &reason) override { ScheduleReconnect(reason); }
     void OnIdInUse() override;
     void SetController(const std::string &controller) override;
     const std::string &controller() const override { return controller_; }
@@ -42,6 +43,8 @@ class SfuService : public SignalingService,
     boost::asio::steady_timer reconnect_timer_;
     std::shared_ptr<WebSocketClient> socket_;
     std::shared_ptr<SfuSession> session_;
+    // Which SFU the server uses, as its token says. Empty is a cf-sfu-worker.
+    std::string kind_;
 
     std::string token_url_;
     // Sent with each token request. Another process with this --uid has another one.
@@ -56,6 +59,7 @@ class SfuService : public SignalingService,
     void StartConnection();
     void RequestToken(uint64_t connection);
     void OnToken(uint64_t connection, const std::string &body);
+    std::shared_ptr<SfuSession> CreateSession(const std::string &kind);
     void OpenSocket(uint64_t connection, const std::string &url, const std::string &token);
     void OnSocketClosed(int code, const std::string &reason);
     void ScheduleReconnect(const std::string &reason);

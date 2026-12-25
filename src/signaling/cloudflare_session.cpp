@@ -223,11 +223,7 @@ void CloudflareSession::OnChannels(const protocol::DeviceChannels &channels) {
 void CloudflareSession::OnControl(const protocol::ControlChanged &control) {
     std::string controller;
     if (control.has_controller()) {
-        INFO_PRINT("Cloudflare viewer %s/%s controls this device.",
-                   control.controller().room().c_str(), control.controller().viewer_id().c_str());
         controller = control.controller().room() + "/" + control.controller().viewer_id();
-    } else {
-        INFO_PRINT("No Cloudflare viewer controls this device.");
     }
     if (peer_) {
         peer_->SetAsker(controller);

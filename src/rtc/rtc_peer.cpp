@@ -8,6 +8,13 @@
 
 #include "rtc/datachannel/channel_framing.h"
 
+namespace {
+
+// One that came earlier is from the last viewer in control.
+constexpr auto kMaxEarly = std::chrono::milliseconds(50);
+
+} // namespace
+
 webrtc::scoped_refptr<RtcPeer> RtcPeer::Create(PeerConfig config) {
     return webrtc::make_ref_counted<RtcPeer>(std::move(config));
 }
@@ -17,7 +24,11 @@ RtcPeer::RtcPeer(PeerConfig config)
       timeout_(config.timeout),
       backend_(config.backend),
       is_publisher_(config.is_publisher),
-      has_candidates_in_sdp_(config.has_candidates_in_sdp) {}
+      has_candidates_in_sdp_(config.has_candidates_in_sdp) {
+    if (!is_sfu_peer()) {
+        audience_->SetController(id_);
+    }
+}
 
 RtcPeer::~RtcPeer() {
     Terminate();
@@ -127,17 +138,36 @@ void RtcPeer::SetRequestSink(RequestSink *sink) { request_sink_ = sink; }
 void RtcPeer::AnswerThrough(webrtc::scoped_refptr<RtcPeer> peer) { answer_peer_ = std::move(peer); }
 
 void RtcPeer::SetAsker(const std::string &asker) {
-    {
-        std::lock_guard<std::mutex> lock(asker_mutex_);
-        if (asker_ == asker) {
+    if (!peer_connection_) {
+        return;
+    }
+    // On the thread that reads the packets, so none of the old controller's comes after this.
+    peer_connection_->signaling_thread()->BlockingCall([this, &asker]() {
+        auto previous = audience_->SetController(asker);
+        if (previous == asker) {
             return;
         }
-        asker_ = asker;
-    }
-    // The next controller pulls the same reply.
-    if (auto reply = GetChannel(ChannelRole::Reply)) {
-        scheduler_->DropQueued(reply.get());
-    }
+        // Nobody waits for them any more.
+        if (auto channel = AnswerChannel()) {
+            channel->DropQueued();
+        }
+        // Its gamepad must not stay next to the new one.
+        if (endpoint_registry_) {
+            endpoint_registry_->OnRemoteClosed(previous);
+        }
+        if (asker.empty()) {
+            return;
+        }
+        for (const auto &[packet, came_at] : std::exchange(early_requests_, {})) {
+            if (std::chrono::steady_clock::now() - came_at < kMaxEarly) {
+                HandleRequest(packet, asker);
+            }
+        }
+    });
+}
+
+void RtcPeer::SetIpcViewers(std::set<std::string> viewers) {
+    audience_->SetIpcViewers(std::move(viewers));
 }
 
 // Fires once on the signaling thread, after the callback that expired the peer returns.
@@ -146,6 +176,8 @@ void RtcPeer::OnExpired(OnExpiredFunc func) { on_expired_fn_ = std::move(func); 
 void RtcPeer::OnConnectionState(OnConnectionStateFunc func) {
     on_connection_state_fn_ = std::move(func);
 }
+
+void RtcPeer::OnServerMessage(OnServerMessageFunc func) { on_server_message_fn_ = std::move(func); }
 
 std::vector<webrtc::scoped_refptr<webrtc::RtpTransceiverInterface>> RtcPeer::LocalTracks() const {
     std::vector<webrtc::scoped_refptr<webrtc::RtpTransceiverInterface>> transceivers;
@@ -159,6 +191,21 @@ std::vector<webrtc::scoped_refptr<webrtc::RtpTransceiverInterface>> RtcPeer::Loc
         }
     }
     return transceivers;
+}
+
+void RtcPeer::SetSending(bool on) {
+    if (on) {
+        for (auto &[sender, track] : paused_) {
+            sender->SetTrack(track.get());
+        }
+        paused_.clear();
+        return;
+    }
+    for (auto &transceiver : LocalTracks()) {
+        auto sender = transceiver->sender();
+        paused_.emplace_back(sender, sender->track());
+        sender->SetTrack(nullptr);
+    }
 }
 
 void RtcPeer::MarkExpired() {
@@ -194,9 +241,9 @@ RtcPeer::AddChannel(ChannelRole role, webrtc::scoped_refptr<webrtc::DataChannelI
     auto framing = ([this]() {
         switch (backend_) {
             case SignalingBackend::LiveKit:
-                return LiveKitFraming::Create();
+                return LiveKitFraming::Create(audience_, on_server_message_fn_);
             default:
-                return PlainFraming::Create(id_);
+                return PlainFraming::Create(audience_);
         }
     })();
 
@@ -252,22 +299,19 @@ void RtcPeer::HandleRequest(const protocol::Packet &packet, const std::string &r
     if (!request_sink_) {
         return;
     }
-    auto asker = remote_id;
-    if (backend_ == SignalingBackend::Cloudflare) {
-        std::lock_guard<std::mutex> lock(asker_mutex_);
-        if (asker_.empty()) {
-            DEBUG_PRINT("Dropped a request: no viewer controls the device.");
-            return;
-        }
-        asker = asker_;
+    if (remote_id.empty()) {
+        early_requests_.emplace_back(packet, std::chrono::steady_clock::now());
+        return;
     }
     // Only the asker gets the answer: LiveKit addresses it, and only the Cloudflare controller
     // pulls reply.
-    RtcPeer *peer = answer_peer_ ? answer_peer_.get() : this;
-    auto channel = peer->GetChannel(
-        backend_ == SignalingBackend::Cloudflare ? ChannelRole::Reply : ChannelRole::Reliable);
-    auto to = backend_ == SignalingBackend::LiveKit ? remote_id : std::string();
-    request_sink_->OnRequest(request, Answer(channel, packet.request_id(), asker, to));
+    request_sink_->OnRequest(request, Answer(AnswerChannel(), packet.request_id(), remote_id));
+}
+
+std::shared_ptr<RtcChannel> RtcPeer::AnswerChannel() const {
+    const RtcPeer *peer = answer_peer_ ? answer_peer_.get() : this;
+    return peer->GetChannel(backend_ == SignalingBackend::Cloudflare ? ChannelRole::Reply
+                                                                     : ChannelRole::Reliable);
 }
 
 std::shared_ptr<RtcChannel> RtcPeer::GetChannel(ChannelRole role) const {

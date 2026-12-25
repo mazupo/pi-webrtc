@@ -8,12 +8,10 @@ constexpr uint64_t kMaxQueued = 4 * 1024 * 1024;
 
 } // namespace
 
-Answer::Answer(std::shared_ptr<RtcChannel> channel, std::string request_id, std::string asker,
-               std::string to)
+Answer::Answer(std::shared_ptr<RtcChannel> channel, std::string request_id, std::string asker)
     : channel_(std::move(channel)),
       request_id_(std::move(request_id)),
-      asker_(std::move(asker)),
-      to_(std::move(to)) {}
+      asker_(std::move(asker)) {}
 
 const std::string &Answer::asker() const { return asker_; }
 
@@ -28,7 +26,7 @@ bool Answer::IsBusy() const {
     if (channel_->Queued() < kMaxQueued) {
         return false;
     }
-    channel_->FailStream(request_id_, "busy", to_);
+    channel_->FailStream(request_id_, "busy", asker_);
     return true;
 }
 
@@ -39,7 +37,7 @@ void Answer::Send(const protocol::Response &response) const {
     protocol::Packet pkt;
     pkt.set_request_id(request_id_);
     *pkt.mutable_response() = response;
-    channel_->Send(pkt, to_);
+    channel_->Send(pkt, asker_);
 }
 
 void Answer::Send(const protocol::QueryFileResponse &response) const {
@@ -52,14 +50,14 @@ void Answer::Send(const protocol::QueryFileResponse &response) const {
         return;
     }
     channel_->SendStream(request_id_, "application/x-protobuf",
-                         reinterpret_cast<const uint8_t *>(body.data()), body.size(), to_);
+                         reinterpret_cast<const uint8_t *>(body.data()), body.size(), asker_);
 }
 
 void Answer::Send(libjpeg_encoder::JpegBuffer image) const {
     if (!HasChannel() || IsBusy()) {
         return;
     }
-    channel_->SendStream(request_id_, "image/jpeg", image.start.get(), image.length, to_);
+    channel_->SendStream(request_id_, "image/jpeg", image.start.get(), image.length, asker_);
     DEBUG_PRINT("Image sent: %lu bytes", image.length);
 }
 
@@ -68,12 +66,12 @@ void Answer::SendFile(std::ifstream &file, uint64_t offset, uint64_t length,
     if (!HasChannel() || IsBusy()) {
         return;
     }
-    channel_->SendStream(request_id_, mime_type, file, offset, length, to_);
+    channel_->SendStream(request_id_, mime_type, file, offset, length, asker_);
 }
 
 void Answer::Fail(const std::string &reason) const {
     if (!HasChannel()) {
         return;
     }
-    channel_->FailStream(request_id_, reason, to_);
+    channel_->FailStream(request_id_, reason, asker_);
 }

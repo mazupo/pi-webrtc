@@ -14,6 +14,8 @@ class SfuLink {
                            int timeout_sec) = 0;
     // The server let the device in.
     virtual void OnJoined() = 0;
+    // Connects again with a new token.
+    virtual void Reconnect(const std::string &reason) = 0;
     // Another connection uses this --uid.
     virtual void OnIdInUse() = 0;
     // The viewer in control, or empty.

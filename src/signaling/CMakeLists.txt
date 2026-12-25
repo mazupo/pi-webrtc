@@ -11,6 +11,7 @@ add_library(${PROJECT_NAME}
     http_client.cpp
     websocket_client.cpp
     cloudflare_session.cpp
+    livekit_session.cpp
     sfu_service.cpp
     whep_service.cpp
 )

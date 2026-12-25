@@ -78,7 +78,7 @@ Add [`--enable-ipc`](../reference/configuration.md#ipc) to send messages between
 
 - Messages from the device go to every viewer that turned on IPC.
 - Only the viewer that controls the device can send to it. Other viewers wait in line.
-- When a viewer takes control, the log says `Cloudflare viewer <room>/<viewer> controls this device`. The program on the Unix socket is not told.
+- When a viewer takes control, the log says `Viewer <room>/<viewer> controls this device`. The program on the Unix socket is not told.
 
 ### Viewers' voices
 
