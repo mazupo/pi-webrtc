@@ -6,6 +6,7 @@
 
 #include <boost/asio.hpp>
 
+#include "common/network_monitor.h"
 #include "rtc/peer_factory.h"
 #include "signaling/sfu_session.h"
 #include "signaling/signaling_config.h"
@@ -32,6 +33,7 @@ class SfuService : public SignalingService,
     void StartPing(const std::string &frame, bool text, int interval_sec, int timeout_sec) override;
     void OnJoined() override;
     void Reconnect(const std::string &reason) override { ScheduleReconnect(reason); }
+    void OnMediaLost(const std::string &reason) override;
     void OnIdInUse() override;
     void SetController(const std::string &controller) override;
     const std::string &controller() const override { return controller_; }
@@ -40,8 +42,9 @@ class SfuService : public SignalingService,
     std::shared_ptr<PeerFactory> peer_factory_;
     SfuConfig config_;
     boost::asio::io_context &ioc_;
-    boost::asio::steady_timer reconnect_timer_;
+    boost::asio::steady_timer reconnect_timer_, check_timer_;
     std::shared_ptr<WebSocketClient> socket_;
+    std::unique_ptr<NetworkMonitor> network_monitor_;
     std::shared_ptr<SfuSession> session_;
     // Which SFU the server uses, as its token says. Empty is a cf-sfu-worker.
     std::string kind_;
@@ -54,6 +57,11 @@ class SfuService : public SignalingService,
     bool reconnect_pending_ = false;
     // Callbacks of an older connection compare this and return.
     uint64_t connection_ = 0;
+    // The last one that the server let in.
+    uint64_t joined_connection_ = 0;
+    // Where the server was last reached, and the local addresses that led there and out.
+    std::string server_ip_;
+    std::string route_;
     std::string controller_;
 
     void StartConnection();
@@ -62,6 +70,10 @@ class SfuService : public SignalingService,
     std::shared_ptr<SfuSession> CreateSession(const std::string &kind);
     void OpenSocket(uint64_t connection, const std::string &url, const std::string &token);
     void OnSocketClosed(int code, const std::string &reason);
+    void OnNetworkChange();
+    void CheckSocket();
+    void StartOver();
+    std::string CurrentRoute() const;
     void ScheduleReconnect(const std::string &reason);
     void DropSocket(int code, const std::string &reason);
 };

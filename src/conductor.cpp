@@ -27,6 +27,7 @@
 #include "common/logging.h"
 #include "ipc/gamepad_endpoint.h"
 #include "ipc/ipc_endpoint.h"
+#include "rtc/rtc_network_monitor.h"
 #include "track/hw_scale_track_source.h"
 
 std::shared_ptr<Conductor> Conductor::Create(AppConfig args) {
@@ -343,6 +344,7 @@ void Conductor::InitializePeerConnectionFactory() {
         webrtc::OpenH264DecoderTemplateAdapter, webrtc::LibvpxVp8DecoderTemplateAdapter,
         webrtc::LibvpxVp9DecoderTemplateAdapter, webrtc::Dav1dDecoderTemplateAdapter>>();
     deps.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
+    deps.network_monitor_factory = std::make_unique<RtcNetworkMonitorFactory>();
 
     webrtc::EnableMedia(deps);
 
