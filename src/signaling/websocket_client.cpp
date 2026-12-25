@@ -5,6 +5,8 @@
 #include <iterator>
 #include <type_traits>
 
+#include <netinet/tcp.h>
+
 #include "common/logging.h"
 
 namespace beast = boost::beast;
@@ -220,6 +222,17 @@ void WebSocketClient::OnHandshake(beast::error_code ec) {
     }
 
     open_ = true;
+    auto read_addresses = [this](auto &ws) {
+        beast::error_code ec;
+        auto &socket = beast::get_lowest_layer(ws).socket();
+        local_ip_ = socket.local_endpoint(ec).address().to_string();
+        remote_ip_ = socket.remote_endpoint(ec).address().to_string();
+    };
+    if (auto *ws = std::get_if<PlainStream>(&ws_)) {
+        read_addresses(*ws);
+    } else if (auto *ws = std::get_if<TlsStream>(&ws_)) {
+        read_addresses(*ws);
+    }
     ResetSilenceTimer();
     Read();
     if (on_open_fn_) {
@@ -330,6 +343,21 @@ void WebSocketClient::DoWrite() {
     } else if (auto *ws = std::get_if<TlsStream>(&ws_)) {
         write(*ws);
     }
+}
+
+bool WebSocketClient::is_stuck() {
+    tcp_info info{};
+    auto read_info = [&info](auto &ws) {
+        socklen_t size = sizeof(info);
+        ::getsockopt(beast::get_lowest_layer(ws).socket().native_handle(), IPPROTO_TCP, TCP_INFO,
+                     &info, &size);
+    };
+    if (auto *ws = std::get_if<PlainStream>(&ws_)) {
+        read_info(*ws);
+    } else if (auto *ws = std::get_if<TlsStream>(&ws_)) {
+        read_info(*ws);
+    }
+    return info.tcpi_retransmits > 0;
 }
 
 void WebSocketClient::Close(int code, const std::string &reason) {

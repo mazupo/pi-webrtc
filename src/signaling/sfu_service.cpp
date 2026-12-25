@@ -23,6 +23,7 @@ constexpr int kMinReconnectDelaySec = 1;
 constexpr int kMaxReconnectDelaySec = 30;
 constexpr int kSlowRetryCount = 4; // 16 s, then 30 s
 constexpr int kApiTimeoutSec = 10;
+constexpr int kCheckSec = 3;
 // Not 1000/1001: those make the worker remove the device from its rooms.
 constexpr int kCloseReconnecting = 3000;
 
@@ -65,18 +66,33 @@ SfuService::SfuService(SfuConfig config, std::shared_ptr<PeerFactory> peer_facto
       config_(config),
       ioc_(ioc),
       reconnect_timer_(ioc),
+      check_timer_(ioc),
       secret_(NewSecret()) {
     token_url_ = config_.api_url + "/token";
 }
 
 SfuService::~SfuService() { Disconnect(); }
 
-void SfuService::Connect() { StartConnection(); }
+void SfuService::Connect() {
+    route_ = CurrentRoute();
+    network_monitor_ =
+        std::make_unique<NetworkMonitor>([weak_self = weak_from_this(), &ioc = ioc_]() {
+            net::post(ioc, [weak_self]() {
+                auto self = weak_self.lock();
+                if (self && !self->stopped_) {
+                    self->OnNetworkChange();
+                }
+            });
+        });
+    StartConnection();
+}
 
 void SfuService::Disconnect() {
     stopped_ = true;
+    network_monitor_ = nullptr;
     connection_++;
     reconnect_timer_.cancel();
+    check_timer_.cancel();
     if (session_) {
         session_->Stop();
     }
@@ -173,6 +189,8 @@ void SfuService::OpenSocket(uint64_t connection, const std::string &url, const s
     socket->OnOpen([weak_self = weak_from_this(), connection]() {
         auto self = weak_self.lock();
         if (self && !self->stopped_ && connection == self->connection_) {
+            self->server_ip_ = self->socket_->remote_ip();
+            self->route_ = self->CurrentRoute();
             self->session_->OnOpen();
         }
     });
@@ -201,6 +219,64 @@ void SfuService::OnSocketClosed(int code, const std::string &reason) {
     ScheduleReconnect(code != 0 ? "the server closed the connection, " + std::to_string(code) +
                                       " " + reason
                                 : reason);
+}
+
+void SfuService::OnNetworkChange() {
+    auto route = CurrentRoute();
+    bool is_new = !route.empty() && route != route_;
+    route_ = route;
+
+    if (joined_connection_ == connection_) {
+        if (IsAddressUp(socket_->local_ip())) {
+            if (is_new) {
+                CheckSocket();
+            }
+            return;
+        }
+        // Without its address, it takes a while to fail.
+        if (!IsAddressUp(LocalAddressTo(server_ip_))) {
+            return;
+        }
+    } else if (!is_new) {
+        return;
+    }
+    INFO_PRINT("The network changed. Connecting to the SFU server again.");
+    StartOver();
+}
+
+// The socket now sends through the new route, where another router may drop its packets.
+void SfuService::CheckSocket() {
+    socket_->Ping();
+    check_timer_.expires_after(std::chrono::seconds(kCheckSec));
+    check_timer_.async_wait([weak_self = weak_from_this(),
+                             connection = connection_](const boost::system::error_code &ec) {
+        auto self = weak_self.lock();
+        if (ec || !self || connection != self->connection_ || !self->socket_->is_stuck()) {
+            return;
+        }
+        INFO_PRINT("The new network drops the old connection. Connecting to the SFU server again.");
+        self->StartOver();
+    });
+}
+
+void SfuService::StartOver() {
+    // The failures on the old network do not count.
+    retry_count_ = 0;
+    reconnect_timer_.cancel();
+    DropSocket(kCloseReconnecting, "reconnecting");
+    StartConnection();
+}
+
+std::string SfuService::CurrentRoute() const {
+    std::string route;
+    for (const auto &remote :
+         {server_ip_, std::string(kBeyondRouterIpv4), std::string(kBeyondRouterIpv6)}) {
+        auto local = LocalAddressTo(remote);
+        if (IsAddressUp(local)) {
+            route += local + " ";
+        }
+    }
+    return route;
 }
 
 void SfuService::ScheduleReconnect(const std::string &reason) {
@@ -261,7 +337,16 @@ void SfuService::StartPing(const std::string &frame, bool text, int interval_sec
     }
 }
 
-void SfuService::OnJoined() { retry_count_ = 0; }
+void SfuService::OnJoined() {
+    retry_count_ = 0;
+    joined_connection_ = connection_;
+}
+
+void SfuService::OnMediaLost(const std::string &reason) {
+    if (joined_connection_ == connection_) {
+        ScheduleReconnect(reason);
+    }
+}
 
 void SfuService::OnIdInUse() {
     ERROR_PRINT("Another connection to the SFU server uses --uid=%s. Give every device its own "

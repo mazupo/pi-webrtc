@@ -444,6 +444,21 @@ void RtcPeer::OnIceCandidate(const webrtc::IceCandidateInterface *candidate) {
     }
 }
 
+void RtcPeer::OnIceSelectedCandidatePairChanged(const webrtc::CandidatePairChangeEvent &event) {
+    auto network = event.selected_candidate_pair.local_candidate().network_id();
+    auto previous = std::exchange(network_id_, network);
+    if (previous == 0 || previous == network) {
+        return;
+    }
+    DEBUG_PRINT("The peer connection moved to another network (%s).", id_.c_str());
+    // Frames were lost on the way. Without a key frame, viewers wait seconds for them.
+    for (auto &transceiver : LocalTracks()) {
+        if (transceiver->media_type() == webrtc::MediaType::VIDEO) {
+            transceiver->sender()->GenerateKeyFrame({});
+        }
+    }
+}
+
 void RtcPeer::OnRenegotiationNeeded() {
     if (!can_renegotiate()) {
         return;

@@ -14,6 +14,8 @@ using PeerState = webrtc::PeerConnectionInterface::PeerConnectionState;
 namespace {
 
 constexpr const char *kProtocolVersion = "15";
+// ICE may recover by itself.
+constexpr int kMediaDownSec = 3;
 // As cf-sfu-worker does.
 constexpr int kIdleSec = 30;
 
@@ -67,6 +69,7 @@ LiveKitSession::LiveKitSession(SfuConfig config, std::shared_ptr<PeerFactory> pe
       peer_factory_(peer_factory),
       config_(config),
       ioc_(ioc),
+      media_timer_(ioc),
       idle_timer_(ioc) {}
 
 std::string LiveKitSession::SocketUrl(const std::string &url, const std::string &token) const {
@@ -377,16 +380,43 @@ webrtc::scoped_refptr<RtcPeer> LiveKitSession::CreatePeer(PeerConfig config,
 }
 
 void LiveKitSession::OnPeerState(livekit::SignalTarget target, PeerState state) {
-    if (state == PeerState::kConnected && target == livekit::SignalTarget::PUBLISHER) {
-        INFO_PRINT("Publishing to LiveKit.");
-    } else if (state == PeerState::kFailed || state == PeerState::kClosed) {
-        link_->Reconnect("the PeerConnection failed");
+    switch (state) {
+        case PeerState::kConnected:
+            down_.erase(target);
+            if (target == livekit::SignalTarget::PUBLISHER) {
+                INFO_PRINT("Publishing to LiveKit.");
+            }
+            break;
+        case PeerState::kDisconnected:
+            down_.insert(target);
+            WaitForMedia();
+            break;
+        case PeerState::kFailed:
+        case PeerState::kClosed:
+            link_->OnMediaLost("the PeerConnection failed");
+            break;
+        default:
+            break;
     }
+}
+
+// Joins again unless both PeerConnections are back in time.
+void LiveKitSession::WaitForMedia() {
+    media_timer_.expires_after(std::chrono::seconds(kMediaDownSec));
+    media_timer_.async_wait(
+        [weak_self = weak_from_this(), session = session_](const boost::system::error_code &ec) {
+            auto self = weak_self.lock();
+            if (!ec && self && session == self->session_ && !self->down_.empty()) {
+                self->link_->OnMediaLost("the media connection is down");
+            }
+        });
 }
 
 void LiveKitSession::ClosePeers() {
     session_++;
+    media_timer_.cancel();
     idle_timer_.cancel();
+    down_.clear();
     voices_.clear();
     for (auto *peer : {&publisher_, &subscriber_}) {
         if (*peer) {

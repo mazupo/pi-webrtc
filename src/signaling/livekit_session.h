@@ -44,11 +44,13 @@ class LiveKitSession : public SfuSession,
     std::shared_ptr<PeerFactory> peer_factory_;
     SfuConfig config_;
     boost::asio::io_context &ioc_;
-    boost::asio::steady_timer idle_timer_;
+    boost::asio::steady_timer media_timer_, idle_timer_;
     webrtc::scoped_refptr<RtcPeer> publisher_;
     webrtc::scoped_refptr<RtcPeer> subscriber_;
     // Callbacks of older peers compare this and return.
     uint64_t session_ = 0;
+    // The PeerConnections that lost LiveKit.
+    std::set<livekit::SignalTarget> down_;
 
     // Everyone else at LiveKit, by identity.
     std::map<std::string, Participant> participants_;
@@ -77,6 +79,7 @@ class LiveKitSession : public SfuSession,
     webrtc::scoped_refptr<RtcPeer> CreatePeer(PeerConfig config, livekit::SignalTarget target);
     void OnPeerState(livekit::SignalTarget target,
                      webrtc::PeerConnectionInterface::PeerConnectionState state);
+    void WaitForMedia();
     void ClosePeers();
 };
 

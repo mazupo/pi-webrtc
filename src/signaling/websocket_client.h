@@ -43,9 +43,16 @@ class WebSocketClient : public std::enable_shared_from_this<WebSocketClient> {
     void Send(std::string data);
     // Once open. The server's answer to each ping keeps the connection alive.
     void StartPing(std::string frame, bool text, int interval_sec, int timeout_sec);
+    // Sends one ping now.
+    void Ping() { Queue(ping_.data, ping_.text); }
     // Sends the queued frames, then a close frame. OnClose fires with this code.
     void Close(int code = 1000, const std::string &reason = "");
     bool is_open() const { return open_ && !closing_ && !finished_; }
+    // Whether what it sends no longer arrives. It may still receive.
+    bool is_stuck();
+    // Once open.
+    const std::string &local_ip() const { return local_ip_; }
+    const std::string &remote_ip() const { return remote_ip_; }
 
   private:
     using PlainStream = boost::beast::websocket::stream<boost::beast::tcp_stream>;
@@ -69,6 +76,8 @@ class WebSocketClient : public std::enable_shared_from_this<WebSocketClient> {
     int ping_interval_sec_ = 0;
     int silence_timeout_sec_ = 35;
 
+    std::string local_ip_;
+    std::string remote_ip_;
     std::string host_;
     std::string host_header_;
     std::string target_;

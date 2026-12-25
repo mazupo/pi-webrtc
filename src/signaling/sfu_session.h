@@ -16,6 +16,8 @@ class SfuLink {
     virtual void OnJoined() = 0;
     // Connects again with a new token.
     virtual void Reconnect(const std::string &reason) = 0;
+    // Connects again, unless it does already: then the old media connection no longer matters.
+    virtual void OnMediaLost(const std::string &reason) = 0;
     // Another connection uses this --uid.
     virtual void OnIdInUse() = 0;
     // The viewer in control, or empty.

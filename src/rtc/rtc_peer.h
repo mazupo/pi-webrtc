@@ -161,6 +161,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     void
     OnConnectionChange(webrtc::PeerConnectionInterface::PeerConnectionState new_state) override;
     void OnIceCandidate(const webrtc::IceCandidateInterface *candidate) override;
+    void OnIceSelectedCandidatePairChanged(const webrtc::CandidatePairChangeEvent &event) override;
     void OnRenegotiationNeeded() override;
     void OnTrack(webrtc::scoped_refptr<webrtc::RtpTransceiverInterface> transceiver) override;
 
@@ -205,6 +206,8 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> connect_deadline_safety_;
     webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> sdp_emit_safety_;
 
+    // The local network of the selected candidate pair, or 0.
+    uint16_t network_id_ = 0;
     std::string modified_sdp_;
     webrtc::PeerConnectionInterface::SignalingState signaling_state_ =
         webrtc::PeerConnectionInterface::SignalingState::kStable;
