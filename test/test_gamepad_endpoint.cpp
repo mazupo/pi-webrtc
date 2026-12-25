@@ -4,12 +4,11 @@
 //
 // Covers the snapshots GamepadEndpoint writes. Timing checks sit well clear of their
 // thresholds, so scheduler jitter cannot flip them:
-//   1. a client that connects first gets `{"gamepads":{}}`
+//   1. a client that connects first gets `{"gamepad":null}`
 //   2. values come out clean: shortest floats, NaN and range clamped, all 32 button bits
 //   3. identities are escaped, and anything that is not gamepad input is dropped
-//   4. every gamepad still sending shares one snapshot; a closed channel drops its row at once
-//   5. a gamepad silent for 500 ms is dropped on the next event
-//   6. the last gamepad to go leaves `{"gamepads":{}}`
+//   4. only the first gamepad drives, until its sender is gone
+//   5. another takes over once it is silent for 500 ms
 
 #include "ipc/gamepad_endpoint.h"
 
@@ -95,8 +94,8 @@ std::string Report(uint64_t sequence, float left_x = 0.0f, uint32_t buttons = 0)
     return report.SerializeAsString();
 }
 
-bool Has(const json &snapshot, const std::string &remote_id) {
-    return snapshot["gamepads"].contains(remote_id);
+bool Drives(const json &snapshot, const std::string &remote_id) {
+    return snapshot["gamepad"].is_object() && snapshot["gamepad"]["sender"] == remote_id;
 }
 
 } // namespace
@@ -111,7 +110,8 @@ int main() {
     std::cout << "[1] a client that connects first" << std::endl;
     int fd = ConnectClient();
     auto first = Next(fd);
-    Check(first && (*first)["gamepads"].empty(), "gets an empty gamepads object");
+    Check(first && (*first).contains("gamepad") && (*first)["gamepad"].is_null(),
+          "gets a null gamepad");
     Check(first && (*first)["device_monotonic_ns"] >= started &&
               (*first)["device_monotonic_ns"] <= NowNs(),
           "stamped with the device clock");
@@ -133,7 +133,8 @@ int main() {
     Check(line && line->find("\"left_x\":0.1,") != std::string::npos,
           "0.1f prints as 0.1, not 0.10000000149011612");
     auto values = json::parse(line.value_or("{}"));
-    const auto &alice = values["gamepads"]["alice"];
+    const auto &alice = values["gamepad"];
+    Check(alice["sender"] == "alice", "it names the sender");
     Check(alice["left_y"] == 0.0, "NaN becomes 0");
     Check(alice["right_x"] == 1.0 && alice["left_trigger"] == 0.0, "out-of-range values clamp");
     Check(alice["buttons"] == (1u << 0 | 1u << 7 | 1u << 17), "all 32 button bits survive");
@@ -141,55 +142,51 @@ int main() {
     Check(alice["sequence"] == 1 && alice["standard_mapping"] == true, "the rest is kept");
 
     std::cout << "[3] identities are escaped, non-gamepad input is dropped" << std::endl;
+    endpoint->OnRemoteClosed("alice");
+    Next(fd);
     const std::string quoted = "he said \"hi\"\n";
     endpoint->Write(quoted, Report(1));
     auto escaped = Next(fd);
-    Check(escaped && Has(*escaped, quoted), "an identity with quotes round-trips");
+    Check(escaped && Drives(*escaped, quoted), "an identity with quotes round-trips");
     endpoint->OnRemoteClosed(quoted);
     Next(fd);
 
     endpoint->Write("alice", "\xff\xff\xff");
     endpoint->Write("alice", "");
     Check(!NextLine(fd, 200), "garbage and an empty report publish nothing");
+    endpoint->Write("", Report(2));
+    Check(!NextLine(fd, 100), "input with no sender publishes nothing");
 
-    std::cout << "[4] gamepads share one snapshot; a closed channel drops its row" << std::endl;
+    std::cout << "[4] one gamepad drives at a time" << std::endl;
     endpoint->Write("alice", Report(2));
     Next(fd);
     endpoint->Write("bob", Report(1));
-    auto both = Next(fd);
-    Check(both && Has(*both, "alice") && Has(*both, "bob"), "alice and bob in one snapshot");
+    Check(!NextLine(fd, 100), "bob is ignored while alice drives");
+    endpoint->OnRemoteClosed("bob");
+    Check(!NextLine(fd, 100), "bob leaving changes nothing");
     endpoint->OnRemoteClosed("alice");
-    auto closed = Next(fd);
-    Check(closed && !Has(*closed, "alice") && Has(*closed, "bob"), "alice gone at once");
+    auto empty = Next(fd);
+    Check(empty && (*empty)["gamepad"].is_null(), "alice leaving makes it null at once");
+    endpoint->Write("bob", Report(2));
+    auto bob = Next(fd);
+    Check(bob && Drives(*bob, "bob"), "then bob drives");
 
     std::cout << "[5] a gamepad silent for 500 ms" << std::endl;
-    // carol sends until 100 ms; after that bob's reports are the only events.
     auto t0 = Clock::now();
-    auto at = [&](std::chrono::milliseconds offset, const std::string &remote_id, uint64_t seq) {
-        std::this_thread::sleep_until(t0 + offset);
-        endpoint->Write(remote_id, Report(seq));
-        return Next(fd);
-    };
-    at(0ms, "carol", 10);
-    at(50ms, "carol", 11);
-    at(100ms, "carol", 12);
-    auto snap = at(400ms, "bob", 30);
-    Check(snap && Has(*snap, "carol"), "carol stays 300 ms after her last report");
-
-    std::this_thread::sleep_until(t0 + 800ms);
+    endpoint->Write("bob", Report(3));
+    Next(fd);
+    std::this_thread::sleep_until(t0 + 300ms);
+    endpoint->Write("carol", Report(1));
+    Check(!NextLine(fd, 50), "bob still drives after 300 ms");
+    std::this_thread::sleep_until(t0 + 700ms);
     auto before = NowNs();
-    endpoint->Write("bob", Report(31));
+    endpoint->Write("carol", Report(2));
     auto after = NowNs();
-    snap = Next(fd);
-    Check(snap && !Has(*snap, "carol"), "carol is gone once 500 ms pass, on bob's next report");
+    auto snap = Next(fd);
+    Check(snap && Drives(*snap, "carol"), "carol takes over after 500 ms");
     Check(snap && (*snap)["device_monotonic_ns"] >= before &&
               (*snap)["device_monotonic_ns"] <= after,
           "each snapshot carries the time it was built");
-
-    std::cout << "[6] the last gamepad to go" << std::endl;
-    endpoint->OnRemoteClosed("bob");
-    auto empty = Next(fd);
-    Check(empty && (*empty)["gamepads"].empty(), "leaves an empty gamepads object");
 
     close(fd);
     endpoint->Stop();

@@ -1,12 +1,12 @@
 """
 Read Gamepad Input from the pi-webrtc IPC Socket
 ------------------------------------------------
-`--enable-gamepad` exposes browser gamepads on a Unix socket as newline-delimited JSON.
+`--enable-gamepad` exposes the browser's gamepad on a Unix socket as newline-delimited JSON.
 
-Each line is a snapshot of the gamepads currently sending input:
+Each line is a snapshot of the gamepad that drives, or null when nobody does:
 
     {"device_monotonic_ns": 81234567890123,
-     "gamepads": {"alice": {"sequence": 1234, "left_x": 0.12, ..., "pressed": ["a", "rt"]}}}
+     "gamepad": {"sender": "alice", "sequence": 1234, "left_x": 0.12, ..., "pressed": ["a", "rt"]}}
 
 This example prints the latest gamepad state.
 
@@ -24,7 +24,7 @@ import json
 import sys
 import time
 
-EMPTY = {"device_monotonic_ns": 0, "gamepads": {}}
+EMPTY = {"device_monotonic_ns": 0, "gamepad": None}
 
 
 class GamepadReader:
@@ -64,9 +64,9 @@ class GamepadReader:
             await asyncio.sleep(0.5)
 
 
-def format_pad(remote_id, pad):
+def format_pad(pad):
     return (
-        f"{remote_id[:8]} "
+        f"{pad['sender']} "
         f"L({pad['left_x']:+.2f},{pad['left_y']:+.2f}) "
         f"R({pad['right_x']:+.2f},{pad['right_y']:+.2f}) "
         f"LT {pad['left_trigger']:.2f} RT {pad['right_trigger']:.2f} "
@@ -80,14 +80,11 @@ async def show(reader, stale_ms, hz=30):
     while True:
         await asyncio.sleep(1 / hz)
         age = reader.age_ms()
-        pads = reader.latest["gamepads"] if age < stale_ms else {}
-        if pads:
-            line = " | ".join(format_pad(remote_id, pad) for remote_id, pad in pads.items())
-        else:
-            line = "nobody at the controls"
+        pad = reader.latest["gamepad"] if age < stale_ms else None
+        line = format_pad(pad) if pad else "nobody at the controls"
 
         if sys.stdout.isatty():
-            print(f"\r{line:<110} {age if pads else 0:4.0f} ms", end="", flush=True)
+            print(f"\r{line:<110} {age if pad else 0:4.0f} ms", end="", flush=True)
         elif line != last:
             print(line, flush=True)
         last = line
