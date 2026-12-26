@@ -87,6 +87,9 @@ void Run(const AppConfig &args) {
 } // namespace
 
 int main(int argc, char *argv[]) {
+    // OpenSSL raises it when it writes to a connection the other side has reset.
+    std::signal(SIGPIPE, SIG_IGN);
+
     AppConfig args;
     try {
         Parser::ParseArgs(argc, argv, args);

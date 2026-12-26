@@ -180,10 +180,7 @@ void LiveKitSession::OnTrickle(const livekit::TrickleRequest &trickle) {
     if (candidate.empty()) {
         return;
     }
-    auto index = init.find("sdpMLineIndex");
-    peer->SetRemoteIce(StringField(init, "sdpMid"),
-                       index != init.end() && index->is_number() ? index->get<int>() : 0,
-                       candidate);
+    peer->SetRemoteIce(StringField(init, "sdpMid"), IntField(init, "sdpMLineIndex"), candidate);
 }
 
 void LiveKitSession::OnParticipants(const Participants &participants) {
