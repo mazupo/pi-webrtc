@@ -236,6 +236,8 @@ webrtc::scoped_refptr<RtcPeer> Conductor::CreatePeerConnection(PeerConfig config
                                             ? webrtc::PeerConnectionInterface::GATHER_ONCE
                                             : webrtc::PeerConnectionInterface::GATHER_CONTINUALLY;
     auto peer = RtcPeer::Create(config);
+    // When two offers cross, the viewer's can replace ours.
+    config.enable_implicit_rollback = peer->can_renegotiate();
     auto result = peer_connection_factory_->CreatePeerConnectionOrError(
         config, webrtc::PeerConnectionDependencies(peer.get()));
 

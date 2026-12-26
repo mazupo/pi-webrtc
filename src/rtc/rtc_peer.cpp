@@ -12,6 +12,8 @@ namespace {
 
 // One that came earlier is from the last viewer in control.
 constexpr auto kMaxEarly = std::chrono::milliseconds(50);
+constexpr auto kAnswerTimeout = webrtc::TimeDelta::Seconds(5);
+constexpr int kMaxOffers = 2;
 
 } // namespace
 
@@ -41,8 +43,74 @@ void RtcPeer::CreateOffer() {
         return;
     }
 
+    if (can_renegotiate()) {
+        offers_sent_ = 1;
+        AwaitAnswer();
+    }
     peer_connection_->CreateOffer(this, webrtc::PeerConnectionInterface::RTCOfferAnswerOptions());
 }
+
+void RtcPeer::OfferIfNeeded() {
+    if (needs_renegotiation_ && !expects_offer_.load() && is_connected_.load() &&
+        signaling_state_ == webrtc::PeerConnectionInterface::SignalingState::kStable) {
+        needs_renegotiation_ = false;
+        DEBUG_PRINT("Triggering renegotiation (%s).", id_.c_str());
+        CreateOffer();
+    }
+}
+
+// Our offer, or its answer, may get lost: send it again, then let the viewer's own offer win.
+void RtcPeer::AwaitAnswer() {
+    PostDelayed(answer_safety_, kAnswerTimeout, [this]() {
+        if (++offers_sent_ <= kMaxOffers) {
+            SendOfferAgain();
+        } else if (!crossed_offer_.empty()) {
+            offers_sent_ = 0;
+            ApplyRemoteSdp(std::exchange(crossed_offer_, {}), "offer");
+        }
+    });
+}
+
+void RtcPeer::SendOfferAgain() {
+    EmitLocalSdp();
+    AwaitAnswer();
+}
+
+void RtcPeer::StopAwaitingAnswer() {
+    RenewSafetyFlag(answer_safety_);
+    offers_sent_ = 0;
+    crossed_offer_.clear();
+}
+
+std::vector<RtcPeer::SenderState> RtcPeer::ActiveSenders() const {
+    std::vector<SenderState> senders;
+    for (auto &transceiver : LocalTracks()) {
+        auto direction = transceiver->current_direction();
+        if (direction == webrtc::RtpTransceiverDirection::kSendRecv ||
+            direction == webrtc::RtpTransceiverDirection::kSendOnly) {
+            auto sender = transceiver->sender();
+            senders.emplace_back(sender, sender->GetParameters());
+        }
+    }
+    return senders;
+}
+
+// A rollback takes the tracks off their encoders and forgets the limits we set.
+void RtcPeer::RestoreSenders() {
+    for (auto &[sender, before] : std::exchange(rolled_back_, {})) {
+        sender->SetTrack(sender->track().get());
+
+        auto parameters = sender->GetParameters();
+        parameters.encodings = before.encodings;
+        parameters.degradation_preference = before.degradation_preference;
+        auto result = sender->SetParameters(parameters);
+        if (!result.ok()) {
+            ERROR_PRINT("Failed to restore the sender parameters, %s", result.message());
+        }
+    }
+}
+
+void RtcPeer::ExpectOffer() { expects_offer_.store(true); }
 
 void RtcPeer::RenewSafetyFlag(webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> &flag) {
     if (flag) {
@@ -51,21 +119,23 @@ void RtcPeer::RenewSafetyFlag(webrtc::scoped_refptr<webrtc::PendingTaskSafetyFla
     flag = webrtc::PendingTaskSafetyFlag::CreateDetached();
 }
 
+// Replaces the task that still waits on this flag.
+void RtcPeer::PostDelayed(webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> &flag,
+                          webrtc::TimeDelta delay, absl::AnyInvocable<void() &&> task) {
+    RenewSafetyFlag(flag);
+    webrtc::Thread::Current()->PostDelayedTask(webrtc::SafeTask(flag, std::move(task)), delay);
+}
+
 // Closes the connection unless it connects within timeout_; re-arming restarts the wait.
 void RtcPeer::ArmConnectDeadline() {
-    RenewSafetyFlag(connect_deadline_safety_);
     DEBUG_PRINT("Arming connect deadline for %d seconds (%s).", timeout_, id_.c_str());
-    webrtc::Thread::Current()->PostDelayedTask(
-        webrtc::SafeTask(connect_deadline_safety_,
-                         [this]() {
-                             if (peer_connection_ && !is_connected_.load()) {
-                                 DEBUG_PRINT("Not connected within %d seconds. Closing "
-                                             "connection (%s).",
-                                             timeout_, id_.c_str());
-                                 peer_connection_->Close();
-                             }
-                         }),
-        webrtc::TimeDelta::Seconds(timeout_));
+    PostDelayed(connect_deadline_safety_, webrtc::TimeDelta::Seconds(timeout_), [this]() {
+        if (peer_connection_ && !is_connected_.load()) {
+            DEBUG_PRINT("Not connected within %d seconds. Closing connection (%s).", timeout_,
+                        id_.c_str());
+            peer_connection_->Close();
+        }
+    });
 }
 
 void RtcPeer::Terminate() {
@@ -89,7 +159,6 @@ void RtcPeer::Terminate() {
     on_local_sdp_fn_ = nullptr;
     on_local_ice_fn_ = nullptr;
     on_connection_state_fn_ = nullptr;
-    modified_desc_.release();
 
     TerminateChannels();
     scheduler_->Stop();
@@ -353,28 +422,20 @@ bool RtcPeer::RestartIce(std::string ice_ufrag, std::string ice_pwd) {
 }
 
 void RtcPeer::OnSignalingChange(webrtc::PeerConnectionInterface::SignalingState new_state) {
-    auto previous_state = signaling_state_;
     signaling_state_ = new_state;
     auto state = webrtc::PeerConnectionInterface::AsString(new_state);
     DEBUG_PRINT("OnSignalingChange => %s", std::string(state).c_str());
-    is_negotiating_.store(
-        new_state == webrtc::PeerConnectionInterface::SignalingState::kHaveLocalOffer ||
-        new_state == webrtc::PeerConnectionInterface::SignalingState::kHaveRemoteOffer);
+    if (new_state != webrtc::PeerConnectionInterface::SignalingState::kHaveLocalOffer) {
+        StopAwaitingAnswer();
+    }
+    if (new_state == webrtc::PeerConnectionInterface::SignalingState::kStable &&
+        !rolled_back_.empty()) {
+        webrtc::Thread::Current()->PostTask([self = webrtc::scoped_refptr<RtcPeer>(this)]() {
+            self->RestoreSenders();
+        });
+    }
     if (new_state == webrtc::PeerConnectionInterface::SignalingState::kHaveRemoteOffer) {
         ArmConnectDeadline();
-    } else if (new_state == webrtc::PeerConnectionInterface::SignalingState::kStable &&
-               previous_state ==
-                   webrtc::PeerConnectionInterface::SignalingState::kHaveRemoteOffer &&
-               is_connected_.load() && needs_renegotiation_ && can_renegotiate()) {
-        needs_renegotiation_ = false;
-        DEBUG_PRINT("Resuming renegotiation deferred by glare rollback (%s).", id_.c_str());
-        CreateOffer();
-    } else if (new_state == webrtc::PeerConnectionInterface::SignalingState::kStable &&
-               is_connected_.load() && !needs_renegotiation_ && can_renegotiate() &&
-               has_candidates_in_sdp_) {
-        DEBUG_PRINT("Renegotiation completed, cleaning up signaling callbacks.");
-        on_local_ice_fn_ = nullptr;
-        on_local_sdp_fn_ = nullptr;
     }
 }
 
@@ -413,12 +474,7 @@ void RtcPeer::OnConnectionChange(webrtc::PeerConnectionInterface::PeerConnection
         is_connected_.store(true);
         // Cancel the pending connect deadline.
         RenewSafetyFlag(connect_deadline_safety_);
-        if (needs_renegotiation_ &&
-            signaling_state_ == webrtc::PeerConnectionInterface::SignalingState::kStable) {
-            needs_renegotiation_ = false;
-            DEBUG_PRINT("Triggering renegotiation for un-negotiated tracks.");
-            CreateOffer();
-        }
+        OfferIfNeeded();
     } else if (new_state == webrtc::PeerConnectionInterface::PeerConnectionState::kFailed) {
         is_connected_.store(false);
         ArmConnectDeadline();
@@ -465,12 +521,7 @@ void RtcPeer::OnRenegotiationNeeded() {
     }
     DEBUG_PRINT("OnRenegotiationNeeded for peer %s", id_.c_str());
     needs_renegotiation_ = true;
-    if (is_connected_.load() &&
-        signaling_state_ == webrtc::PeerConnectionInterface::SignalingState::kStable) {
-        needs_renegotiation_ = false;
-        DEBUG_PRINT("Triggering renegotiation (already connected and stable).");
-        CreateOffer();
-    }
+    OfferIfNeeded();
 }
 
 void RtcPeer::OnTrack(webrtc::scoped_refptr<webrtc::RtpTransceiverInterface> transceiver) {
@@ -491,8 +542,6 @@ void RtcPeer::OnSuccess(webrtc::SessionDescriptionInterface *desc) {
     // modified_sdp_ = ModifySetupAttribute(sdp, "passive");
     modified_sdp_ = sdp;
     webrtc::SdpParseError modified_desc_error_;
-    // Release previous description — PeerConnection took ownership via SetLocalDescription.
-    modified_desc_.release();
     modified_desc_ =
         webrtc::CreateSessionDescription(desc->GetType(), modified_sdp_, &modified_desc_error_);
     if (!modified_desc_) {
@@ -501,8 +550,17 @@ void RtcPeer::OnSuccess(webrtc::SessionDescriptionInterface *desc) {
         return;
     }
 
-    peer_connection_->SetLocalDescription(SetSessionDescription::Create(nullptr, nullptr).get(),
-                                          modified_desc_.get());
+    // A copy, because libwebrtc frees one that it refuses.
+    peer_connection_->SetLocalDescription(SetSessionDescription::Create().get(),
+                                          modified_desc_->Clone().release());
+
+    if (desc->GetType() == webrtc::SdpType::kAnswer) {
+        refused_offers_ = 0;
+    } else if (signaling_state_ !=
+               webrtc::PeerConnectionInterface::SignalingState::kHaveLocalOffer) {
+        StopAwaitingAnswer();
+        return;
+    }
 
     if (has_candidates_in_sdp_) {
         EmitLocalSdp(1);
@@ -516,16 +574,13 @@ void RtcPeer::EmitLocalSdp(int delay_sec) {
         return;
     }
 
-    // Cancel any previously scheduled SDP emit.
-    RenewSafetyFlag(sdp_emit_safety_);
-
+    // Either way, this replaces an SDP emit still scheduled.
     if (delay_sec > 0) {
-        webrtc::Thread::Current()->PostDelayedTask(webrtc::SafeTask(sdp_emit_safety_,
-                                                                    [this]() {
-                                                                        SendLocalSdp();
-                                                                    }),
-                                                   webrtc::TimeDelta::Seconds(delay_sec));
+        PostDelayed(sdp_emit_safety_, webrtc::TimeDelta::Seconds(delay_sec), [this]() {
+            SendLocalSdp();
+        });
     } else {
+        RenewSafetyFlag(sdp_emit_safety_);
         SendLocalSdp();
     }
 }
@@ -567,6 +622,20 @@ void RtcPeer::FlushPendingIce() {
 void RtcPeer::OnFailure(webrtc::RTCError error) {
     auto type = ToString(error.type());
     ERROR_PRINT("%s; %s", std::string(type).c_str(), error.message());
+    if (offers_sent_ > 0) { // making our offer failed
+        auto crossed_offer = std::exchange(crossed_offer_, {});
+        StopAwaitingAnswer();
+        if (!crossed_offer.empty()) {
+            ApplyRemoteSdp(crossed_offer, "offer");
+        }
+        return;
+    }
+    // We cannot take the viewer's offer. Ours makes both sides agree on the tracks again. After a
+    // rollback, the video stops without it.
+    if (can_renegotiate() && (!rolled_back_.empty() || ++refused_offers_ <= kMaxOffers)) {
+        needs_renegotiation_ = true;
+        OfferIfNeeded();
+    }
 }
 
 void RtcPeer::SetRemoteSdp(const std::string &sdp, const std::string &sdp_type) {
@@ -574,42 +643,44 @@ void RtcPeer::SetRemoteSdp(const std::string &sdp, const std::string &sdp_type) 
         DEBUG_PRINT("SetRemoteSdp ignored: peer connection (%s) is gone.", id_.c_str());
         return;
     }
-    if (!is_negotiating_.load() && sdp_type != "offer") {
-        return;
+    // On the thread that makes our offers, so none starts in between.
+    peer_connection_->signaling_thread()->BlockingCall([this, &sdp, &sdp_type]() {
+        expects_offer_.store(false);
+        if (!ApplyRemoteSdp(sdp, sdp_type)) {
+            OfferIfNeeded(); // the tracks added for it still need one
+        }
+    });
+}
+
+// False if it is of no use.
+bool RtcPeer::ApplyRemoteSdp(const std::string &sdp, const std::string &sdp_type) {
+    const bool is_negotiating =
+        signaling_state_ == webrtc::PeerConnectionInterface::SignalingState::kHaveLocalOffer ||
+        signaling_state_ == webrtc::PeerConnectionInterface::SignalingState::kHaveRemoteOffer;
+    if (!is_negotiating && sdp_type != "offer") {
+        return false;
     }
 
     std::optional<webrtc::SdpType> type_maybe = webrtc::SdpTypeFromString(sdp_type);
     if (!type_maybe) {
         ERROR_PRINT("Unknown SDP type: %s", sdp_type.c_str());
-        return;
+        return false;
     }
     webrtc::SdpType type = *type_maybe;
 
-    if (type == webrtc::SdpType::kOffer &&
-        signaling_state_ == webrtc::PeerConnectionInterface::SignalingState::kHaveLocalOffer) {
-        // Glare: we already have an outstanding local offer (e.g. triggered by
-        // OnRenegotiationNeeded while adding a track) when the remote side also
-        // sends an offer. libwebrtc rejects SetRemoteDescription(offer) while in
-        // have-local-offer state, so roll back our local offer first and
-        // re-apply the remote offer once stable again. The Pi always yields to
-        // the remote offer here.
-        DEBUG_PRINT(
-            "Glare on peer %s: rolling back pending local offer before applying remote offer.",
-            id_.c_str());
-        if (can_renegotiate()) {
-            needs_renegotiation_ = true;
+    // Two offers crossed. The browser drops its own for ours, then offers again. If we did the
+    // same, the two sides would no longer agree on the tracks.
+    if (type == webrtc::SdpType::kOffer && offers_sent_ > 0) {
+        DEBUG_PRINT("An offer crossed ours (%s).", id_.c_str());
+        crossed_offer_ = sdp;
+        if (offers_sent_ > kMaxOffers) { // the viewer may have been offline
+            offers_sent_ = kMaxOffers;
+            SendOfferAgain();
         }
-        // The peer connection takes ownership of the rollback description.
-        peer_connection_->SetLocalDescription(SetSessionDescription::Create(
-                                                  [this, sdp, sdp_type]() {
-                                                      SetRemoteSdp(sdp, sdp_type);
-                                                  },
-                                                  [this](webrtc::RTCError error) {
-                                                      OnFailure(error);
-                                                  })
-                                                  .get(),
-                                              webrtc::CreateRollbackSessionDescription().release());
-        return;
+        if (!is_connected_.load()) {
+            ArmConnectDeadline();
+        }
+        return true;
     }
 
     webrtc::SdpParseError error;
@@ -618,16 +689,22 @@ void RtcPeer::SetRemoteSdp(const std::string &sdp, const std::string &sdp_type) 
     if (!session_description) {
         ERROR_PRINT("Can't parse received session description message. %s",
                     error.description.c_str());
-        return;
+        return false;
     }
 
-    peer_connection_->SetRemoteDescription(SetSessionDescription::Create(
-                                               [this]() {
-                                                   FlushPendingIce();
-                                               },
-                                               nullptr)
-                                               .get(),
+    std::vector<SenderState> senders;
+    if (type == webrtc::SdpType::kOffer &&
+        signaling_state_ == webrtc::PeerConnectionInterface::SignalingState::kHaveLocalOffer) {
+        senders = ActiveSenders();
+    }
+    peer_connection_->SetRemoteDescription(SetSessionDescription::Create([this]() {
+                                               FlushPendingIce();
+                                           }).get(),
                                            session_description.release());
+    // Only now: the rollback itself passes through stable, which is too early to restore them.
+    if (rolled_back_.empty()) {
+        rolled_back_ = std::move(senders);
+    }
 
     if (type == webrtc::SdpType::kOffer) {
         if (is_sfu_peer() && !is_publisher_) {
@@ -640,6 +717,7 @@ void RtcPeer::SetRemoteSdp(const std::string &sdp, const std::string &sdp_type) 
         peer_connection_->CreateAnswer(this,
                                        webrtc::PeerConnectionInterface::RTCOfferAnswerOptions());
     }
+    return true;
 }
 
 void RtcPeer::SetRemoteIce(const std::string &sdp_mid, int sdp_mline_index,

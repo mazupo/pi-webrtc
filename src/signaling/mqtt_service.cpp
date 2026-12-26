@@ -273,6 +273,7 @@ void MqttService::OnMessage(const struct mosquitto_message *message) {
         bool has_media = (payload.find("m=video") != std::string::npos ||
                           payload.find("m=audio") != std::string::npos);
         if (has_media) {
+            peer->ExpectOffer();
             peer_factory_->EnsureTracksAdded(peer);
         }
         OnRemoteSdp(peer->id(), content);

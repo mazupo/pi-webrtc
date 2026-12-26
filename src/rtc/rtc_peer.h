@@ -7,6 +7,7 @@
 #include <set>
 #include <vector>
 
+#include <absl/functional/any_invocable.h>
 #include <api/data_channel_interface.h>
 #include <api/peer_connection_interface.h>
 #include <api/task_queue/pending_task_safety_flag.h>
@@ -44,16 +45,12 @@ struct PeerConfig : public webrtc::PeerConnectionInterface::RTCConfiguration {
 class SetSessionDescription : public webrtc::SetSessionDescriptionObserver {
   public:
     typedef std::function<void()> OnSuccessFunc;
-    typedef std::function<void(webrtc::RTCError)> OnFailureFunc;
 
-    SetSessionDescription(OnSuccessFunc on_success, OnFailureFunc on_failure)
-        : on_success_(std::move(on_success)),
-          on_failure_(std::move(on_failure)) {}
+    explicit SetSessionDescription(OnSuccessFunc on_success)
+        : on_success_(std::move(on_success)) {}
 
-    static webrtc::scoped_refptr<SetSessionDescription> Create(OnSuccessFunc on_success,
-                                                               OnFailureFunc on_failure) {
-        return webrtc::make_ref_counted<SetSessionDescription>(std::move(on_success),
-                                                               std::move(on_failure));
+    static webrtc::scoped_refptr<SetSessionDescription> Create(OnSuccessFunc on_success = nullptr) {
+        return webrtc::make_ref_counted<SetSessionDescription>(std::move(on_success));
     }
 
   protected:
@@ -66,14 +63,9 @@ class SetSessionDescription : public webrtc::SetSessionDescriptionObserver {
     }
     void OnFailure(webrtc::RTCError error) override {
         INFO_PRINT("=> Set sdp failed: %s", error.message());
-        auto f = std::move(on_failure_);
-        if (f) {
-            f(error);
-        }
     }
 
     OnSuccessFunc on_success_;
-    OnFailureFunc on_failure_;
 };
 
 class SignalingMessageObserver {
@@ -146,6 +138,8 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     // LiveKit: the viewers who get IPC from the device.
     void SetIpcViewers(std::set<std::string> viewers);
     bool RestartIce(std::string ice_ufrag, std::string ice_pwd);
+    // The viewer's offer comes next, so ours waits until it is answered.
+    void ExpectOffer();
 
     // SignalingMessageObserver implementation.
     void SetRemoteSdp(const std::string &sdp, const std::string &type) override;
@@ -169,12 +163,24 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     void OnSuccess(webrtc::SessionDescriptionInterface *desc) override;
     void OnFailure(webrtc::RTCError error) override;
 
+    using SenderState =
+        std::pair<webrtc::scoped_refptr<webrtc::RtpSenderInterface>, webrtc::RtpParameters>;
+
+    void OfferIfNeeded();
+    void AwaitAnswer();
+    void SendOfferAgain();
+    void StopAwaitingAnswer();
+    std::vector<SenderState> ActiveSenders() const;
+    void RestoreSenders();
+    bool ApplyRemoteSdp(const std::string &sdp, const std::string &type);
     std::string ModifySetupAttribute(const std::string &sdp, const std::string &new_setup);
     void EmitLocalSdp(int delay_sec = 0);
     void SendLocalSdp();
     void FlushPendingIce();
     void MarkExpired();
     void RenewSafetyFlag(webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> &flag);
+    void PostDelayed(webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> &flag,
+                     webrtc::TimeDelta delay, absl::AnyInvocable<void() &&> task);
     void ArmConnectDeadline();
     std::shared_ptr<RtcChannel> AddChannel(ChannelRole role,
                                            webrtc::scoped_refptr<webrtc::DataChannelInterface> dc);
@@ -196,15 +202,25 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     bool is_publisher_;
     bool has_candidates_in_sdp_;
     bool needs_renegotiation_ = false;
+    // How often we sent our offer, until its answer. Above kMaxOffers we no longer wait for it.
+    // Used on the signaling thread.
+    int offers_sent_ = 0;
+    // The viewer's last offer that crossed ours.
+    std::string crossed_offer_;
+    // The senders as they were before a rollback.
+    std::vector<SenderState> rolled_back_;
+    // The viewer's offers we could not take since the last answer.
+    int refused_offers_ = 0;
+    std::atomic<bool> expects_offer_ = false;
     std::atomic<bool> is_connected_ = false;
     std::atomic<bool> is_expired_ = false;
     std::atomic<bool> is_terminating_ = false;
-    std::atomic<bool> is_negotiating_ = false;
     OnExpiredFunc on_expired_fn_ = nullptr;
     OnConnectionStateFunc on_connection_state_fn_ = nullptr;
     OnServerMessageFunc on_server_message_fn_ = nullptr;
     webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> connect_deadline_safety_;
     webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> sdp_emit_safety_;
+    webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> answer_safety_;
 
     // The local network of the selected candidate pair, or 0.
     uint16_t network_id_ = 0;
