@@ -10,6 +10,7 @@
 #include <memory>
 #include <mosquitto.h>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -67,8 +68,8 @@ class MqttService : public SignalingService {
     webrtc::scoped_refptr<RtcPeer> CreatePeer(PeerConfig config);
     void OnPeerExpired(const std::string &peer_id);
 
-    void OnRemoteSdp(const std::string &peer_id, const std::string &message);
-    void OnRemoteIce(const std::string &peer_id, const std::string &message);
+    void OnRemoteSdp(const std::string &peer_id, const nlohmann::json &message);
+    void OnRemoteIce(const std::string &peer_id, const nlohmann::json &message);
     void OnLocalSdp(const std::string &peer_id, const std::string &sdp, const std::string &type);
     void OnLocalIce(const std::string &peer_id, const std::string &sdp_mid,
                     const int sdp_mline_index, const std::string &candidate);

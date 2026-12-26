@@ -9,6 +9,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 
+#include "common/json_field.h"
 #include "common/logging.h"
 
 namespace {
@@ -82,10 +83,9 @@ void MqttService::OnPeerExpired(const std::string &peer_id) {
     DEBUG_PRINT("Peer %s expired, removed from registry and client mapping.", peer_id.c_str());
 }
 
-void MqttService::OnRemoteSdp(const std::string &peer_id, const std::string &message) {
-    nlohmann::json jsonObj = nlohmann::json::parse(message);
-    std::string sdp = jsonObj["sdp"];
-    std::string type = jsonObj["type"];
+void MqttService::OnRemoteSdp(const std::string &peer_id, const nlohmann::json &message) {
+    std::string sdp = StringField(message, "sdp");
+    std::string type = StringField(message, "type");
     DEBUG_PRINT("Received remote [%s] SDP: %s", type.c_str(), sdp.c_str());
 
     auto peer = peer_registry_.Get(peer_id);
@@ -94,11 +94,10 @@ void MqttService::OnRemoteSdp(const std::string &peer_id, const std::string &mes
     }
 }
 
-void MqttService::OnRemoteIce(const std::string &peer_id, const std::string &message) {
-    nlohmann::json jsonObj = nlohmann::json::parse(message);
-    std::string sdp_mid = jsonObj["sdpMid"];
-    int sdp_mline_index = jsonObj["sdpMLineIndex"];
-    std::string candidate = jsonObj["candidate"];
+void MqttService::OnRemoteIce(const std::string &peer_id, const nlohmann::json &message) {
+    std::string sdp_mid = StringField(message, "sdpMid");
+    int sdp_mline_index = IntField(message, "sdpMLineIndex");
+    std::string candidate = StringField(message, "candidate");
     DEBUG_PRINT("Received remote ICE: %s, %d, %s", sdp_mid.c_str(), sdp_mline_index,
                 candidate.c_str());
 
@@ -268,6 +267,12 @@ void MqttService::OnMessage(struct mosquitto *mosq, void *obj,
         return;
     }
 
+    auto content = nlohmann::json::parse(payload, nullptr, false);
+    if (!content.is_object()) {
+        ERROR_PRINT("Ignored a malformed MQTT message on %s", topic.c_str());
+        return;
+    }
+
     std::string mapped_peer_id;
     {
         std::lock_guard<std::mutex> lock(client_mutex_);
@@ -315,12 +320,12 @@ void MqttService::OnMessage(struct mosquitto *mosq, void *obj,
         if (has_media) {
             peer_factory_->EnsureTracksAdded(peer);
         }
-        OnRemoteSdp(peer->id(), payload);
+        OnRemoteSdp(peer->id(), content);
     } else if (topic_type == TopicType::Answer) {
         DEBUG_PRINT("Received renegotiation answer from client: %s", client_id.c_str());
-        OnRemoteSdp(peer->id(), payload);
+        OnRemoteSdp(peer->id(), content);
     } else if (topic_type == TopicType::Ice) {
-        OnRemoteIce(peer->id(), payload);
+        OnRemoteIce(peer->id(), content);
     }
 }
 
