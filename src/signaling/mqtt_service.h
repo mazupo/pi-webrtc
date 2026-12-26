@@ -4,11 +4,17 @@
 #include "signaling/signaling_config.h"
 #include "signaling/signaling_service.h"
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <memory>
 #include <mosquitto.h>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "rtc/peer_factory.h"
 #include "signaling/peer_registry.h"
@@ -38,7 +44,19 @@ class MqttService : public SignalingService {
     std::string hostname_;
     std::string username_;
     std::string password_;
-    struct mosquitto *connection_;
+    std::shared_ptr<struct mosquitto> connection_;
+
+    std::thread thread_;
+    std::mutex stop_mutex_;
+    std::condition_variable stop_cv_;
+    std::atomic<bool> stopping_;
+    // Used only by thread_.
+    bool connected_;
+    std::chrono::seconds reconnect_delay_;
+
+    std::mutex publish_mutex_;
+    bool holding_messages_;
+    std::vector<std::pair<std::string, std::string>> held_messages_;
 
     std::mutex client_mutex_;
     std::unordered_map<std::string, std::string> client_id_to_peer_id_;
@@ -55,9 +73,15 @@ class MqttService : public SignalingService {
     void OnLocalIce(const std::string &peer_id, const std::string &sdp_mid,
                     const int sdp_mline_index, const std::string &candidate);
 
+    void Run();
+    std::string RunConnection();
+    std::string ConnectClient();
     void Subscribe(const std::string &topic);
     void Unsubscribe(const std::string &topic);
     void Publish(const std::string &topic, const std::string &msg);
+    void Send(const std::string &topic, const std::string &msg);
+    void HoldMessages();
+    void SendHeldMessages();
     void OnConnect(struct mosquitto *mosq, void *obj, int rc);
     void OnMessage(struct mosquitto *mosq, void *obj, const struct mosquitto_message *message);
     std::string FindClientId(const std::string &topic) const;
