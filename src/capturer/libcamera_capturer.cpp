@@ -115,7 +115,6 @@ LibcameraCapturer::LibcameraCapturer(VideoCaptureConfig config)
       num_streams_(std::clamp(config.num_streams, 1, kMaxStreams)),
       fps_(config.fps),
       rotation_(config.rotation),
-      buffer_count_(2),
       format_(config.format),
       is_controls_updated_(false) {
     streams_[0].width = config.width;
@@ -196,7 +195,7 @@ void LibcameraCapturer::InitCamera() {
             stream_config.size = libcamera::Size(streams_[i].width, streams_[i].height);
         }
         stream_config.pixelFormat = libcamera::formats::YUV420;
-        stream_config.bufferCount = buffer_count_;
+        stream_config.bufferCount = kBufferCount;
         stream_config.colorSpace = color_space;
     }
 
@@ -229,87 +228,52 @@ void LibcameraCapturer::InitCamera() {
     }
 }
 
-void LibcameraCapturer::InitControls(CameraControls requested) {
-    if (!controls_.get(libcamera::controls::AnalogueGain) && requested.gain) {
+void LibcameraCapturer::InitControls(const CameraControls &requested) {
+    const auto &supported = camera_->controls();
+
+    if (requested.gain) {
         controls_.set(libcamera::controls::AnalogueGainMode,
                       libcamera::controls::AnalogueGainModeManual);
         controls_.set(libcamera::controls::AnalogueGain, requested.gain);
     }
 
-    if (!controls_.get(libcamera::controls::Sharpness)) {
-        controls_.set(libcamera::controls::Sharpness, requested.sharpness);
-    }
-    if (!controls_.get(libcamera::controls::Contrast)) {
-        controls_.set(libcamera::controls::Contrast, requested.contrast);
-    }
-    if (!controls_.get(libcamera::controls::Brightness)) {
-        controls_.set(libcamera::controls::Brightness, requested.brightness);
-    }
-    if (!controls_.get(libcamera::controls::Saturation)) {
-        controls_.set(libcamera::controls::Saturation, requested.saturation);
-    }
-    if (!controls_.get(libcamera::controls::ExposureValue)) {
-        controls_.set(libcamera::controls::ExposureValue, requested.ev);
-    }
+    controls_.set(libcamera::controls::Sharpness, requested.sharpness);
+    controls_.set(libcamera::controls::Contrast, requested.contrast);
+    controls_.set(libcamera::controls::Brightness, requested.brightness);
+    controls_.set(libcamera::controls::Saturation, requested.saturation);
+    controls_.set(libcamera::controls::ExposureValue, requested.ev);
 
-    if (!controls_.get(libcamera::controls::ExposureTime) && requested.shutter_us) {
+    if (requested.shutter_us) {
         controls_.set(libcamera::controls::ExposureTimeMode,
                       libcamera::controls::ExposureTimeModeManual);
         controls_.set(libcamera::controls::ExposureTime, requested.shutter_us);
     }
 
-    if (!controls_.get(libcamera::controls::AeMeteringMode)) {
-        controls_.set(libcamera::controls::AeMeteringMode, requested.ae_metering_mode);
-    }
-    if (!controls_.get(libcamera::controls::AeExposureMode)) {
-        controls_.set(libcamera::controls::AeExposureMode, requested.ae_mode);
-    }
-    if (!controls_.get(libcamera::controls::AwbMode)) {
-        controls_.set(libcamera::controls::AwbMode, requested.awb_mode);
-    }
+    controls_.set(libcamera::controls::AeMeteringMode, requested.ae_metering_mode);
+    controls_.set(libcamera::controls::AeExposureMode, requested.ae_mode);
+    controls_.set(libcamera::controls::AwbMode, requested.awb_mode);
+    controls_.set(libcamera::controls::draft::NoiseReductionMode, requested.denoise_mode);
+    controls_.set(libcamera::controls::ColourGains, {requested.awb_gain_r, requested.awb_gain_b});
 
-    if (!controls_.get(libcamera::controls::draft::NoiseReductionMode)) {
-        controls_.set(libcamera::controls::draft::NoiseReductionMode, requested.denoise_mode);
-    }
-
-    if (!controls_.get(libcamera::controls::ColourGains)) {
-        controls_.set(libcamera::controls::ColourGains,
-                      {requested.awb_gain_r, requested.awb_gain_b});
-    }
-
-    if (!controls_.get(libcamera::controls::AfMode) &&
-        camera_->controls().count(&libcamera::controls::AfMode) > 0) {
-        if (requested.af_mode == -1) {
-            if (requested.lens_position || requested.set_default_lens_position) {
-                requested.af_mode = libcamera::controls::AfModeManual;
-            } else {
-                if (camera_->controls().find(libcamera::controls::AF_MODE) !=
-                        camera_->controls().end() &&
-                    camera_->controls().count(&libcamera::controls::AfMode) > 0) {
-                    requested.af_mode =
-                        camera_->controls().at(&libcamera::controls::AfMode).max().get<int>();
-                }
-            }
+    const bool set_lens = requested.lens_position || requested.set_default_lens_position;
+    int af_mode = requested.af_mode;
+    if (supported.count(&libcamera::controls::AfMode) > 0) {
+        if (af_mode == -1) {
+            af_mode = set_lens ? static_cast<int>(libcamera::controls::AfModeManual)
+                               : supported.at(&libcamera::controls::AfMode).max().get<int>();
         }
-        controls_.set(libcamera::controls::AfMode, requested.af_mode);
+        controls_.set(libcamera::controls::AfMode, af_mode);
     }
-    if (!controls_.get(libcamera::controls::AfRange) &&
-        camera_->controls().count(&libcamera::controls::AfRange) > 0) {
-        controls_.set(libcamera::controls::AF_RANGE, requested.af_range_mode);
+    if (supported.count(&libcamera::controls::AfRange) > 0) {
+        controls_.set(libcamera::controls::AfRange, requested.af_range_mode);
     }
-    if (!controls_.get(libcamera::controls::AfSpeed) &&
-        camera_->controls().count(&libcamera::controls::AfSpeed) > 0) {
-
-        controls_.set(libcamera::controls::AF_SPEED, requested.af_speed_mode);
+    if (supported.count(&libcamera::controls::AfSpeed) > 0) {
+        controls_.set(libcamera::controls::AfSpeed, requested.af_speed_mode);
     }
 
-    if (!controls_.get(libcamera::controls::AfWindows) &&
-        !controls_.get(libcamera::controls::AfMetering) && requested.af_window_width != 0 &&
-        requested.af_window_height != 0) {
-        libcamera::Rectangle sensor_area = camera_->controls()
-                                               .at(&libcamera::controls::ScalerCrop)
-                                               .max()
-                                               .get<libcamera::Rectangle>();
+    if (requested.af_window_width != 0 && requested.af_window_height != 0) {
+        libcamera::Rectangle sensor_area =
+            supported.at(&libcamera::controls::ScalerCrop).max().get<libcamera::Rectangle>();
         int x = requested.af_window_x * sensor_area.width;
         int y = requested.af_window_y * sensor_area.height;
         int w = requested.af_window_width * sensor_area.width;
@@ -321,19 +285,13 @@ void LibcameraCapturer::InitControls(CameraControls requested) {
         controls_.set(libcamera::controls::AfWindows, {af_window});
     }
 
-    if (!controls_.get(libcamera::controls::AfTrigger) &&
-        requested.af_mode == libcamera::controls::AfModeEnum::AfModeAuto) {
+    if (af_mode == libcamera::controls::AfModeAuto) {
         controls_.set(libcamera::controls::AfTrigger, libcamera::controls::AfTriggerStart);
-    } else if (!controls_.get(libcamera::controls::LensPosition) &&
-               camera_->controls().count(&libcamera::controls::LensPosition) > 0 &&
-               (requested.lens_position || requested.set_default_lens_position)) {
-        float f;
-        if (requested.lens_position) {
-            f = requested.lens_position.value();
-        } else {
-            f = camera_->controls().at(&libcamera::controls::LensPosition).def().get<float>();
-        }
-        controls_.set(libcamera::controls::LensPosition, f);
+    } else if (set_lens && supported.count(&libcamera::controls::LensPosition) > 0) {
+        controls_.set(libcamera::controls::LensPosition,
+                      requested.lens_position
+                          ? *requested.lens_position
+                          : supported.at(&libcamera::controls::LensPosition).def().get<float>());
     }
 }
 
@@ -377,7 +335,7 @@ void LibcameraCapturer::AllocateBuffer() {
             AllocateIspBuffers(stream);
         }
 
-        for (unsigned int j = 0; j < buffer_count_; j++) {
+        for (unsigned int j = 0; j < kBufferCount; j++) {
             int fd = 0;
             int buffer_length = 0;
             for (auto &plane : stream.buffers[j]->planes()) {
@@ -392,7 +350,7 @@ void LibcameraCapturer::AllocateBuffer() {
     }
 
     // Each request carries one buffer of every stream, so both are filled from the same frame.
-    for (unsigned int j = 0; j < buffer_count_; j++) {
+    for (unsigned int j = 0; j < kBufferCount; j++) {
         auto request = camera_->createRequest();
         if (!request) {
             ERROR_PRINT("Can't create camera request");
@@ -408,7 +366,7 @@ void LibcameraCapturer::AllocateBuffer() {
 
 bool LibcameraCapturer::AllocateHeapBuffers(StreamState &stream, unsigned int frame_size) {
     std::vector<std::unique_ptr<libcamera::FrameBuffer>> buffers;
-    for (int j = 0; j < buffer_count_; j++) {
+    for (int j = 0; j < kBufferCount; j++) {
         auto fd = AllocateDmaBuf(frame_size);
         if (!fd.isValid()) {
             return false;
@@ -435,7 +393,7 @@ void LibcameraCapturer::AllocateIspBuffers(StreamState &stream) {
     }
 
     auto &buffers = allocator_->buffers(stream.stream);
-    if (buffer_count_ != buffers.size()) {
+    if (kBufferCount != buffers.size()) {
         ERROR_PRINT("Buffer counts not match allocated buffer number");
         exit(1);
     }
@@ -466,22 +424,15 @@ void LibcameraCapturer::RequestComplete(libcamera::Request *request) {
         int fd = buffer->planes()[0].fd.get();
         void *data = mapped_buffers_[fd].first;
         int length = mapped_buffers_[fd].second;
-        timeval tv = {};
-        tv.tv_sec = buffer->metadata().timestamp / 1000000000;
-        tv.tv_usec = (buffer->metadata().timestamp % 1000000000) / 1000;
+        timeval tv = ToTimeval(buffer->metadata().timestamp);
 
         auto v4l2_buffer = V4L2Buffer::FromLibcamera((uint8_t *)data, length, fd, tv, format_);
         auto frame_buffer = V4L2FrameBuffer::Create(stream.width, stream.height, v4l2_buffer);
-        {
-            std::lock_guard<std::mutex> lock(frame_mutex_);
-            stream.frame_buffer = frame_buffer;
-        }
-
         if (traced && i == 0) {
             latency::RecordCapture(latency::SensorUs(tv), callback_start_us);
         }
 
-        stream.subject.Next(frame_buffer);
+        stream.frames.Publish(frame_buffer);
     }
 
     SyncBuffers(request, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
@@ -504,18 +455,12 @@ void LibcameraCapturer::RequestComplete(libcamera::Request *request) {
 }
 
 webrtc::scoped_refptr<webrtc::I420BufferInterface> LibcameraCapturer::GetI420Frame(int stream_idx) {
-    // Hold a reference: the capture thread replaces the frame while this one converts it.
-    V4L2FrameBufferRef frame_buffer;
-    {
-        std::lock_guard<std::mutex> lock(frame_mutex_);
-        frame_buffer = StreamAt(stream_idx).frame_buffer;
-    }
-    return frame_buffer ? frame_buffer->ToI420() : nullptr;
+    return StreamAt(stream_idx).frames.GetI420Frame();
 }
 
 Subscription LibcameraCapturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
                                           int stream_idx) {
-    return StreamAt(stream_idx).subject.Subscribe(std::move(callback));
+    return StreamAt(stream_idx).frames.Subscribe(std::move(callback));
 }
 
 void LibcameraCapturer::StartCapture() {

@@ -6,6 +6,13 @@
 #include <string>
 #include <sys/time.h>
 
+inline timeval ToTimeval(uint64_t timestamp_ns) {
+    timeval tv = {};
+    tv.tv_sec = timestamp_ns / 1000000000;
+    tv.tv_usec = (timestamp_ns % 1000000000) / 1000;
+    return tv;
+}
+
 /* Save single-plane data with stride equal to width */
 struct V4L2Buffer {
     void *start = nullptr;

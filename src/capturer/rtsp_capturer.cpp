@@ -60,7 +60,6 @@ std::shared_ptr<RtspCapturer> RtspCapturer::Create(VideoCaptureConfig config) {
 
 RtspCapturer::RtspCapturer(VideoCaptureConfig config)
     : config_(config),
-      url_(config.camera),
       has_first_keyframe_(false),
       retrying_(false),
       stream_index_(-1),
@@ -78,7 +77,7 @@ RtspCapturer::~RtspCapturer() {
 }
 
 void RtspCapturer::Initialize() {
-    INFO_PRINT("Connecting to RTSP camera %s", url_.c_str());
+    INFO_PRINT("Connecting to RTSP camera %s", config_.camera.c_str());
     // The track source sizes itself at creation, so wait until the stream reports its size.
     while (!Open(&stream_)) {
         WaitToRetry();
@@ -97,7 +96,7 @@ bool RtspCapturer::Open(StreamInfo *info) {
     // Logs only the first failure while retrying; the next success logs the recovery.
     auto fail = [this](const std::string &reason) {
         if (!retrying_ && !stopping_) {
-            WARN_PRINT("Could not open %s: %s; retrying every second.", url_.c_str(),
+            WARN_PRINT("Could not open %s: %s; retrying every second.", config_.camera.c_str(),
                        reason.c_str());
         }
         retrying_ = true;
@@ -122,7 +121,7 @@ bool RtspCapturer::Open(StreamInfo *info) {
                                             AV_OPT_SEARCH_FAKE_OBJ);
     av_dict_set_int(&options, has_stimeout ? "stimeout" : "timeout", kSocketTimeoutUs, 0);
 
-    int ret = avformat_open_input(&fmt_ctx_, url_.c_str(), nullptr, &options);
+    int ret = avformat_open_input(&fmt_ctx_, config_.camera.c_str(), nullptr, &options);
     av_dict_free(&options);
     if (ret < 0) {
         return fail(ErrorString(ret));
@@ -190,7 +189,7 @@ void RtspCapturer::Reconnect() {
     }
     // The decoder stays: the first packet is a keyframe carrying the parameter sets.
     stream_.parameter_sets = std::move(info.parameter_sets);
-    INFO_PRINT("Reconnected to %s", url_.c_str());
+    INFO_PRINT("Reconnected to %s", config_.camera.c_str());
 }
 
 void RtspCapturer::WaitToRetry() {
@@ -265,8 +264,7 @@ void RtspCapturer::ReadPacket() {
 void RtspCapturer::OnFrame(V4L2FrameBufferRef frame_buffer, timeval timestamp) {
     decoder_->EmplaceBuffer(frame_buffer, [this, timestamp](V4L2FrameBufferRef decoded_buffer) {
         decoded_buffer->SetTimestamp(timestamp);
-        SetFrameBuffer(decoded_buffer);
-        stream_subject_.Next(decoded_buffer);
+        frames_.Publish(decoded_buffer);
     });
 }
 
@@ -278,23 +276,13 @@ int RtspCapturer::height(int stream_idx) const { return stream_.height; }
 
 uint32_t RtspCapturer::format() const { return stream_.format; }
 
-void RtspCapturer::SetFrameBuffer(V4L2FrameBufferRef frame_buffer) {
-    std::lock_guard<std::mutex> lock(frame_mtx_);
-    frame_buffer_ = std::move(frame_buffer);
-}
-
 webrtc::scoped_refptr<webrtc::I420BufferInterface> RtspCapturer::GetI420Frame(int stream_idx) {
-    V4L2FrameBufferRef frame_buffer;
-    {
-        std::lock_guard<std::mutex> lock(frame_mtx_);
-        frame_buffer = frame_buffer_;
-    }
-    return frame_buffer ? frame_buffer->ToI420() : nullptr;
+    return frames_.GetI420Frame();
 }
 
 Subscription RtspCapturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
                                      int stream_idx) {
-    return stream_subject_.Subscribe(std::move(callback));
+    return frames_.Subscribe(std::move(callback));
 }
 
 void RtspCapturer::StartCapture() {

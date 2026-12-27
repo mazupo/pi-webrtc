@@ -2,13 +2,13 @@
 #define LIBCAMERA_CAPTURER_H_
 
 #include <array>
-#include <atomic>
 #include <mutex>
 #include <vector>
 
 #include <libcamera/libcamera.h>
 
 #include "capturer/capture_config.h"
+#include "capturer/frame_stream.h"
 #include "capturer/video_capturer.h"
 #include "common/subject.h"
 #include "common/v4l2_frame_buffer.h"
@@ -35,25 +35,23 @@ class LibcameraCapturer : public VideoCapturer {
   private:
     // The main stream, and the optional sub-stream the ISP scales from the same frame.
     static constexpr int kMaxStreams = 2;
+    static constexpr int kBufferCount = 2;
 
     struct StreamState {
         libcamera::Stream *stream = nullptr;
         int width = 0;
         int height = 0;
         std::vector<libcamera::FrameBuffer *> buffers;
-        V4L2FrameBufferRef frame_buffer;
-        Subject<V4L2FrameBufferRef> subject;
+        FrameStream frames;
     };
 
     int camera_id_;
     int num_streams_;
     int fps_;
     int rotation_;
-    int buffer_count_;
     uint32_t format_;
-    std::mutex control_mutex_;
-    std::mutex frame_mutex_; // guards StreamState::frame_buffer
-    std::atomic<bool> is_controls_updated_;
+    std::mutex control_mutex_; // guards controls_ and is_controls_updated_
+    bool is_controls_updated_;
 
     std::unique_ptr<libcamera::CameraManager> cm_;
     std::shared_ptr<libcamera::Camera> camera_;
@@ -65,12 +63,12 @@ class LibcameraCapturer : public VideoCapturer {
     libcamera::ControlList controls_;
     std::map<int, std::pair<void *, unsigned int>> mapped_buffers_;
 
-    /** The stream an index refers to; anything out of range is the main stream. */
+    // Out of range is the main stream.
     const StreamState &StreamAt(int stream_idx) const;
     StreamState &StreamAt(int stream_idx);
 
     void InitCamera();
-    void InitControls(CameraControls requested);
+    void InitControls(const CameraControls &requested);
     void AllocateBuffer();
     bool AllocateHeapBuffers(StreamState &stream, unsigned int frame_size);
     void AllocateIspBuffers(StreamState &stream);

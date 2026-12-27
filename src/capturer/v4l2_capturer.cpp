@@ -13,9 +13,25 @@
 #include "common/latency_tracer.h"
 #include "common/logging.h"
 
+namespace {
+
+constexpr int kBufferCount = 4;
 constexpr int kMaxDequeueFailures = 30;
 
-namespace {
+struct ControlSetting {
+    int id;
+    int value;
+    const char *name;
+};
+
+constexpr ControlSetting kH264Controls[] = {
+    {V4L2_CID_MPEG_VIDEO_BITRATE_MODE, V4L2_MPEG_VIDEO_BITRATE_MODE_VBR, "VBR mode"},
+    {V4L2_CID_MPEG_VIDEO_H264_PROFILE, V4L2_MPEG_VIDEO_H264_PROFILE_HIGH, "H264 profile"},
+    {V4L2_CID_MPEG_VIDEO_REPEAT_SEQ_HEADER, 1, "repeat seq header"},
+    {V4L2_CID_MPEG_VIDEO_H264_LEVEL, V4L2_MPEG_VIDEO_H264_LEVEL_4_0, "H264 level"},
+    {V4L2_CID_MPEG_VIDEO_H264_I_PERIOD, 60, "H264 I-frame period"},
+    {V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME, 1, "force key frame"},
+};
 
 // Why a JPEG frame cannot be sent, or nullptr. Adds the end marker some USB cameras leave off.
 const char *JpegProblem(V4L2Buffer &buffer, uint32_t capacity) {
@@ -53,7 +69,6 @@ V4L2Capturer::V4L2Capturer(VideoCaptureConfig config)
       width_(config.width),
       height_(config.height),
       rotation_(config.rotation),
-      buffer_count_(4),
       hw_accel_(config.hw_accel),
       has_first_keyframe_(false),
       dequeue_failures_(0),
@@ -70,11 +85,11 @@ V4L2Capturer::~V4L2Capturer() {
 void V4L2Capturer::Initialize() {
     if (IsCompressedFormat()) {
         decoder_ = CreateVideoDecoder({width_, height_, format_, hw_accel_});
-    }
-    if (IsCompressedFormat() && !decoder_) {
-        ERROR_PRINT("Unable to create a decoder for the %s camera input.",
-                    v4l2_util::FourccToString(format_).c_str());
-        exit(EXIT_FAILURE);
+        if (!decoder_) {
+            ERROR_PRINT("Unable to create a decoder for the %s camera input.",
+                        v4l2_util::FourccToString(format_).c_str());
+            exit(EXIT_FAILURE);
+        }
     }
 
     std::string devicePath = "/dev/video" + std::to_string(camera_id_);
@@ -90,23 +105,10 @@ void V4L2Capturer::Initialize() {
     }
 
     if (format_ == V4L2_PIX_FMT_H264) {
-        if (!SetControls(V4L2_CID_MPEG_VIDEO_BITRATE_MODE, V4L2_MPEG_VIDEO_BITRATE_MODE_VBR)) {
-            WARN_PRINT("Unable to set VBR mode");
-        }
-        if (!SetControls(V4L2_CID_MPEG_VIDEO_H264_PROFILE, V4L2_MPEG_VIDEO_H264_PROFILE_HIGH)) {
-            WARN_PRINT("Unable to set H264 profile");
-        }
-        if (!SetControls(V4L2_CID_MPEG_VIDEO_REPEAT_SEQ_HEADER, true)) {
-            WARN_PRINT("Unable to set repeat seq header");
-        }
-        if (!SetControls(V4L2_CID_MPEG_VIDEO_H264_LEVEL, V4L2_MPEG_VIDEO_H264_LEVEL_4_0)) {
-            WARN_PRINT("Unable to set H264 level");
-        }
-        if (!SetControls(V4L2_CID_MPEG_VIDEO_H264_I_PERIOD, 60)) {
-            WARN_PRINT("Unable to set H264 I-frame period");
-        }
-        if (!SetControls(V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME, 1)) {
-            WARN_PRINT("Unable to force set to key frame");
+        for (const auto &control : kH264Controls) {
+            if (!SetControls(control.id, control.value)) {
+                WARN_PRINT("Unable to set %s", control.name);
+            }
         }
     }
 
@@ -138,30 +140,6 @@ uint32_t V4L2Capturer::format() const { return format_; }
 
 bool V4L2Capturer::IsCompressedFormat() const {
     return format_ == V4L2_PIX_FMT_MJPEG || format_ == V4L2_PIX_FMT_H264;
-}
-
-bool V4L2Capturer::CheckMatchingDevice(std::string unique_name) {
-    struct v4l2_capability cap;
-    if (v4l2_util::QueryCapabilities(fd_, &cap) && cap.bus_info[0] != 0 &&
-        strcmp((const char *)cap.bus_info, unique_name.c_str()) == 0) {
-        return true;
-    }
-    return false;
-}
-
-int V4L2Capturer::GetCameraIndex(webrtc::VideoCaptureModule::DeviceInfo *device_info) {
-    for (int i = 0; i < device_info->NumberOfDevices(); i++) {
-        char device_name[256];
-        char unique_name[256];
-        if (device_info->GetDeviceName(static_cast<uint32_t>(i), device_name, sizeof(device_name),
-                                       unique_name, sizeof(unique_name)) == 0 &&
-            CheckMatchingDevice(unique_name)) {
-            DEBUG_PRINT("GetDeviceName(%d): device_name=%s, unique_name=%s", i, device_name,
-                        unique_name);
-            return i;
-        }
-    }
-    return -1;
 }
 
 void V4L2Capturer::CaptureImage() {
@@ -223,47 +201,34 @@ void V4L2Capturer::CaptureImage() {
     }
 
     if (decoder_) {
-        decoder_->EmplaceBuffer(frame_buffer, [this, buffer](V4L2FrameBufferRef decoded_buffer) {
-            // hw decoder doesn't output timestamps.
-            decoded_buffer->SetTimestamp(buffer.timestamp);
-            SetFrameBuffer(decoded_buffer);
-            stream_subject_.Next(decoded_buffer);
-        });
+        decoder_->EmplaceBuffer(
+            frame_buffer, [this, timestamp = buffer.timestamp](V4L2FrameBufferRef decoded_buffer) {
+                // hw decoder doesn't output timestamps.
+                decoded_buffer->SetTimestamp(timestamp);
+                frames_.Publish(decoded_buffer);
+            });
     } else {
-        SetFrameBuffer(frame_buffer);
-        stream_subject_.Next(frame_buffer);
+        frames_.Publish(frame_buffer);
     }
 
-    if (!v4l2_util::QueueBuffer(fd_, &buf)) {
-        return;
-    }
+    v4l2_util::QueueBuffer(fd_, &buf);
 }
 
 bool V4L2Capturer::SetControls(int key, double value) {
     return v4l2_util::SetExtCtrl(fd_, key, static_cast<int>(value));
 }
 
-void V4L2Capturer::SetFrameBuffer(V4L2FrameBufferRef frame_buffer) {
-    std::lock_guard<std::mutex> lock(frame_mtx_);
-    frame_buffer_ = std::move(frame_buffer);
-}
-
 webrtc::scoped_refptr<webrtc::I420BufferInterface> V4L2Capturer::GetI420Frame(int stream_idx) {
-    V4L2FrameBufferRef frame_buffer;
-    {
-        std::lock_guard<std::mutex> lock(frame_mtx_);
-        frame_buffer = frame_buffer_;
-    }
-    return frame_buffer ? frame_buffer->ToI420() : nullptr;
+    return frames_.GetI420Frame();
 }
 
 Subscription V4L2Capturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
                                      int stream_idx) {
-    return stream_subject_.Subscribe(std::move(callback));
+    return frames_.Subscribe(std::move(callback));
 }
 
 void V4L2Capturer::StartCapture() {
-    if (!v4l2_util::AllocateBuffer(fd_, &capture_, buffer_count_) ||
+    if (!v4l2_util::AllocateBuffer(fd_, &capture_, kBufferCount) ||
         !v4l2_util::QueueBuffers(fd_, &capture_)) {
         exit(0);
     }

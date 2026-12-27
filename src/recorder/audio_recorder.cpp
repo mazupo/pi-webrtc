@@ -109,12 +109,11 @@ void AudioRecorder::OnBuffer(AudioBuffer buffer) {
         return;
     }
 
-    auto data = reinterpret_cast<float *>(buffer.start);
     for (int i = 0; i < buffer.length; ++i) {
         int channel_index = i % buffer.channels;
         if (channel_index < channels) {
             reinterpret_cast<float *>(converted_input_samples[channel_index])[i / buffer.channels] =
-                data[i];
+                buffer.start[i];
         }
     }
 

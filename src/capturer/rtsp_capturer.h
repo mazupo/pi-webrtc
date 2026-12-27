@@ -11,6 +11,7 @@ extern "C" {
 }
 
 #include "capturer/capture_config.h"
+#include "capturer/frame_stream.h"
 #include "capturer/video_capturer.h"
 #include "codecs/frame_processor.h"
 #include "common/subject.h"
@@ -43,7 +44,6 @@ class RtspCapturer : public VideoCapturer {
     };
 
     VideoCaptureConfig config_;
-    std::string url_;
     StreamInfo stream_;
     bool has_first_keyframe_;
     bool retrying_;
@@ -54,9 +54,7 @@ class RtspCapturer : public VideoCapturer {
     std::mutex retry_mtx_;
     std::condition_variable retry_cv_;
     std::unique_ptr<FrameProcessor> decoder_;
-    std::mutex frame_mtx_;
-    V4L2FrameBufferRef frame_buffer_;
-    Subject<V4L2FrameBufferRef> stream_subject_;
+    FrameStream frames_;
     std::unique_ptr<Worker> worker_;
 
     void Initialize();
@@ -68,7 +66,6 @@ class RtspCapturer : public VideoCapturer {
     void WaitToRetry();
     void ReadPacket();
     void OnFrame(V4L2FrameBufferRef frame_buffer, timeval timestamp);
-    void SetFrameBuffer(V4L2FrameBufferRef frame_buffer);
     static int Interrupt(void *opaque);
 };
 

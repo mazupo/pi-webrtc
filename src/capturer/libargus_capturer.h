@@ -1,11 +1,11 @@
 #ifndef LIBARGUS_CAPTURER_H_
 #define LIBARGUS_CAPTURER_H_
 
-#include <mutex>
 #include <utility>
 #include <vector>
 
 #include "capturer/capture_config.h"
+#include "capturer/frame_stream.h"
 #include "capturer/video_capturer.h"
 #include "common/subject.h"
 #include "common/worker.h"
@@ -22,30 +22,22 @@ class StreamHandler {
   public:
     static constexpr int kBufferCount = 6;
 
-    static std::unique_ptr<StreamHandler> Create(int stream_idx, Argus::Size2D<uint32_t> size) {
-        return std::make_unique<StreamHandler>(stream_idx, size);
-    }
-
     StreamHandler(int stream_idx, Argus::Size2D<uint32_t> size)
         : stream_idx_(stream_idx),
-          size_(size),
-          running_(true) {}
+          size_(size) {}
 
     ~StreamHandler();
 
     uint32_t width() const { return size_.width(); }
     uint32_t height() const { return size_.height(); }
-    Argus::Size2D<uint32_t> GetSize() const { return size_; }
 
-    V4L2FrameBufferRef GetFrameBuffer() {
-        std::lock_guard<std::mutex> lock(frame_mutex_);
-        return last_frame_buffer_;
+    webrtc::scoped_refptr<webrtc::I420BufferInterface> GetI420Frame() {
+        return frames_.GetI420Frame();
     }
     Subscription Subscribe(Subject<V4L2FrameBufferRef>::Callback callback) {
-        return subject_.Subscribe(std::move(callback));
+        return frames_.Subscribe(std::move(callback));
     }
-    void SetOutputStream(Argus::OutputStream *stream) { output_stream_ = stream; }
-    bool PrepareBuffers();
+    bool PrepareBuffers(Argus::OutputStream *stream);
     void StartCapture();
 
   private:
@@ -58,25 +50,15 @@ class StreamHandler {
     int stream_idx_;
     Argus::Size2D<uint32_t> size_;
     uint32_t frame_size_ = 0;
-    std::atomic<bool> running_;
 
-    Argus::OutputStream *output_stream_ = nullptr;
     Argus::IBufferOutputStream *i_buffer_stream_ = nullptr;
 
-    EGLDisplay egl_display_ = EGL_NO_DISPLAY;
-
     std::vector<std::unique_ptr<CaptureBuffer>> buffers_;
-    std::mutex frame_mutex_; // guards last_frame_buffer_
-    V4L2FrameBufferRef last_frame_buffer_;
-    Subject<V4L2FrameBufferRef> subject_;
+    FrameStream frames_;
 
     std::unique_ptr<Worker> worker_;
 
     V4L2FrameBufferRef WrapBuffer(int dma_fd, timeval timestamp) const;
-    void SetFrameBuffer(V4L2FrameBufferRef frame_buffer) {
-        std::lock_guard<std::mutex> lock(frame_mutex_);
-        last_frame_buffer_ = std::move(frame_buffer);
-    }
     void CaptureImage();
     void ReleaseBuffers();
 };
@@ -100,10 +82,7 @@ class LibargusCapturer : public VideoCapturer {
                            int stream_idx = 0) override;
 
   private:
-    int camera_id_;
     int num_streams_;
-    int fps_;
-    uint32_t format_;
     VideoCaptureConfig config_;
 
     Argus::CameraDevice *camera_device_ = nullptr;
@@ -114,6 +93,9 @@ class LibargusCapturer : public VideoCapturer {
     std::vector<Argus::UniqueObj<Argus::OutputStream>> output_streams_;
 
     std::vector<std::unique_ptr<StreamHandler>> stream_handlers_;
+
+    // Out of range is the main stream.
+    StreamHandler &StreamAt(int stream_idx) const;
 
     void Initialize();
     void InitStreams();
