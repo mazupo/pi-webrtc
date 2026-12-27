@@ -13,7 +13,7 @@ Choose one:
 - **[EMQX Serverless](https://www.emqx.com/en/cloud/serverless-mqtt):** a free plan, with nothing to host. The free quota keeps about 23 devices online all month. Create a **Serverless** deployment, and add a user under **Access Control** > **Authentication**. The **Overview** page shows the broker address.
 - **[Self-hosted Mosquitto](mosquitto.md):** run your own broker.
 - **[AWS IoT Core](https://aws.amazon.com/iot-core/):** another cloud broker with a free tier. pi-webrtc logs in with a username and password, so AWS IoT Core needs a [custom authorizer](https://docs.aws.amazon.com/iot/latest/developerguide/custom-authentication.html) for it.
-- **Any other MQTT broker** with TLS and secure WebSocket.
+- **Any other MQTT broker** with TLS and secure WebSocket. If its TLS port is not `8883`, add `--mqtt-tls`.
 
 The device and the browser use **different ports**:
 

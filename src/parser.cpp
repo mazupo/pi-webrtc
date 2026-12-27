@@ -355,6 +355,8 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
         ("mqtt-host", bpo::value<std::string>(&args.mqtt.host)->default_value(args.mqtt.host),
             "Set the MQTT server host.")
         ("mqtt-port", bpo::value<int>(&args.mqtt.port)->default_value(args.mqtt.port), "Set the MQTT server port.")
+        ("mqtt-tls", bpo::bool_switch(&args.mqtt.tls)->default_value(args.mqtt.tls),
+            "Connect to the MQTT server with TLS. Always on for port 8883.")
         ("mqtt-username", bpo::value<std::string>(&args.mqtt.username)->default_value(args.mqtt.username),
             "Set the MQTT server username.")
         ("mqtt-password", bpo::value<std::string>(&args.mqtt.password)->default_value(args.mqtt.password),

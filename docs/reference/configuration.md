@@ -158,6 +158,7 @@ At least one signaling transport must be enabled or the process exits. See
 | `--use-mqtt` | `false` | Exchange SDP and ICE candidates over MQTT. |
 | `--mqtt-host` | `localhost` | MQTT broker host. **Required** with `--use-mqtt`. |
 | `--mqtt-port` | `1883` | MQTT broker port. |
+| `--mqtt-tls` | `false` | Connect with TLS. Always on for port `8883`. |
 | `--mqtt-username` | | MQTT username. |
 | `--mqtt-password` | | MQTT password. |
 

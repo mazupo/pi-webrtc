@@ -8,6 +8,7 @@
 struct MqttConfig {
     std::string host = "localhost";
     int port = 1883;
+    bool tls = false;
     std::string username = "";
     std::string password = "";
     std::string uid = "";
