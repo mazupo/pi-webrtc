@@ -1,35 +1,40 @@
 #ifndef SCALE_TRACK_SOURCE_H_
 #define SCALE_TRACK_SOURCE_H_
 
+#include <memory>
+
 #include <media/base/adapted_video_track_source.h>
 #include <rtc_base/timestamp_aligner.h>
 
 #include "capturer/frame_source.h"
+#include "codecs/frame_processor.h"
 
 class ScaleTrackSource : public webrtc::AdaptedVideoTrackSource {
   public:
-    static webrtc::scoped_refptr<ScaleTrackSource> Create(std::shared_ptr<FrameSource> source,
-                                                          int stream_idx, bool no_adaptive);
-    ScaleTrackSource(std::shared_ptr<FrameSource> source, int stream_idx, bool no_adaptive);
-    ~ScaleTrackSource();
+    // Scales with the hardware when hw_accel is set and the device has a scaler.
+    static webrtc::scoped_refptr<ScaleTrackSource>
+    Create(std::shared_ptr<FrameSource> source, int stream_idx, bool no_adaptive, bool hw_accel);
+    ScaleTrackSource(std::shared_ptr<FrameSource> source, bool no_adaptive, bool use_hw);
 
     SourceState state() const override;
     bool remote() const override;
     bool is_screencast() const override;
     std::optional<bool> needs_denoising() const override;
-    virtual void StartTrack();
-
-  protected:
-    std::shared_ptr<FrameSource> source;
-    int stream_idx;
-    bool no_adaptive;
-    int width;
-    int height;
-    webrtc::TimestampAligner timestamp_aligner;
 
   private:
+    std::shared_ptr<FrameSource> source_;
+    bool no_adaptive_;
+    bool use_hw_;
+    webrtc::TimestampAligner timestamp_aligner_;
+    std::unique_ptr<FrameProcessor> hw_scaler_;
+    int scaled_width_ = 0;
+    int scaled_height_ = 0;
+    // Last, so it ends before the members its callback uses.
     Subscription subscription_;
-    void OnFrameCaptured(webrtc::scoped_refptr<webrtc::VideoFrameBuffer> frame_buffer);
+
+    void OnFrameCaptured(V4L2FrameBufferRef frame_buffer);
+    void Send(webrtc::scoped_refptr<webrtc::VideoFrameBuffer> frame_buffer, int64_t timestamp_us,
+              int64_t sensor_us);
 };
 
 #endif

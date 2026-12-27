@@ -1,6 +1,8 @@
 #include "track/scale_track_source.h"
 
+#include "codecs/scaler_factory.h"
 #include "common/latency_tracer.h"
+#include "common/logging.h"
 #include "common/v4l2_frame_buffer.h"
 
 // WebRTC
@@ -8,100 +10,107 @@
 
 static const int kBufferAlignment = 64;
 
-namespace {
-
-// Both capturers stamp the buffer with the sensor time, but only V4L2FrameBuffer carries it.
-int64_t SensorUsOf(const webrtc::scoped_refptr<webrtc::VideoFrameBuffer> &frame_buffer) {
-    if (!frame_buffer || frame_buffer->type() != webrtc::VideoFrameBuffer::Type::kNative) {
-        return 0;
-    }
-    auto *v4l2_buffer = static_cast<V4L2FrameBuffer *>(frame_buffer.get());
-    return latency::SensorUs(v4l2_buffer->timestamp());
-}
-
-} // namespace
-
 webrtc::scoped_refptr<ScaleTrackSource>
-ScaleTrackSource::Create(std::shared_ptr<FrameSource> source, int stream_idx, bool no_adaptive) {
-    auto obj =
-        webrtc::make_ref_counted<ScaleTrackSource>(std::move(source), stream_idx, no_adaptive);
-    obj->StartTrack();
+ScaleTrackSource::Create(std::shared_ptr<FrameSource> source, int stream_idx, bool no_adaptive,
+                         bool hw_accel) {
+    const bool use_hw = hw_accel && IsHwScalerAvailable();
+    if (hw_accel && !use_hw) {
+        WARN_PRINT("No hardware scaler found; scaling frames in software.");
+    }
+    auto obj = webrtc::make_ref_counted<ScaleTrackSource>(source, no_adaptive, use_hw);
+    obj->subscription_ = source->Subscribe(
+        [self = obj.get()](V4L2FrameBufferRef frame_buffer) {
+            self->OnFrameCaptured(frame_buffer);
+        },
+        stream_idx);
     return obj;
 }
 
-ScaleTrackSource::ScaleTrackSource(std::shared_ptr<FrameSource> source, int stream_idx,
-                                   bool no_adaptive)
-    : source(source),
-      stream_idx(stream_idx),
-      no_adaptive(no_adaptive),
-      width(source->width(stream_idx)),
-      height(source->height(stream_idx)) {}
+ScaleTrackSource::ScaleTrackSource(std::shared_ptr<FrameSource> source, bool no_adaptive,
+                                   bool use_hw)
+    : source_(std::move(source)),
+      no_adaptive_(no_adaptive),
+      use_hw_(use_hw) {}
 
-ScaleTrackSource::~ScaleTrackSource() {
-    // todo: tell capture unsubscribe observer.
-}
-
-void ScaleTrackSource::StartTrack() {
-    subscription_ = source->Subscribe(
-        [this](webrtc::scoped_refptr<webrtc::VideoFrameBuffer> frame_buffer) {
-            OnFrameCaptured(frame_buffer);
-        },
-        stream_idx);
-}
-
-void ScaleTrackSource::OnFrameCaptured(
-    webrtc::scoped_refptr<webrtc::VideoFrameBuffer> frame_buffer) {
-    const int64_t timestamp_us = webrtc::TimeMicros();
-    const int64_t translated_timestamp_us =
-        timestamp_aligner.TranslateTimestamp(timestamp_us, webrtc::TimeMicros());
+void ScaleTrackSource::OnFrameCaptured(V4L2FrameBufferRef frame_buffer) {
+    const int width = frame_buffer->width();
+    const int height = frame_buffer->height();
+    const int64_t now_us = webrtc::TimeMicros();
+    const int64_t timestamp_us =
+        timestamp_aligner_.TranslateTimestamp(now_us, webrtc::TimeMicros());
 
     const bool traced = latency::Enabled();
-    const int64_t sensor_us = traced ? SensorUsOf(frame_buffer) : 0;
+    const int64_t sensor_us = traced ? latency::SensorUs(frame_buffer->timestamp()) : 0;
     if (traced) {
         latency::SetSourceResolution(width, height);
     }
     if (sensor_us != 0) {
-        latency::Record(latency::Stage::kSensorToTrackIn, timestamp_us - sensor_us);
+        latency::Record(latency::Stage::kSensorToTrackIn, now_us - sensor_us);
     }
 
-    int adapted_width, adapted_height, crop_width, crop_height, crop_x, crop_y;
-    if (no_adaptive) {
-        adapted_width = width;
-        adapted_height = height;
-    } else if (!AdaptFrame(width, height, timestamp_us, &adapted_width, &adapted_height,
-                           &crop_width, &crop_height, &crop_x, &crop_y)) {
+    int out_width = width;
+    int out_height = height;
+    int crop_width, crop_height, crop_x, crop_y;
+    if (!no_adaptive_ && !AdaptFrame(width, height, now_us, &out_width, &out_height, &crop_width,
+                                     &crop_height, &crop_x, &crop_y)) {
         if (traced) {
             latency::Count(latency::Counter::kAdaptDrop);
         }
         return;
     }
+    if (traced) {
+        latency::SetSentResolution(out_width, out_height);
+    }
 
-    webrtc::scoped_refptr<webrtc::VideoFrameBuffer> dst_buffer = frame_buffer;
+    // The hardware encoder reads a YUV dmabuf as it is; anything else goes through the scaler.
+    const auto format = frame_buffer->format();
+    const bool yuv_dma = frame_buffer->GetDmaFd() > 0 &&
+                         (format == V4L2_PIX_FMT_YUV420 || format == V4L2_PIX_FMT_NV12);
+    if (out_width == width && out_height == height && (no_adaptive_ || !use_hw_ || yuv_dma)) {
+        hw_scaler_.reset();
+        Send(frame_buffer, timestamp_us, sensor_us);
+        return;
+    }
 
-    if (adapted_width != width || adapted_height != height) {
+    if (!use_hw_) {
         const int64_t scale_start_us = traced ? latency::NowUs() : 0;
-        int dst_stride = std::ceil((double)adapted_width / kBufferAlignment) * kBufferAlignment;
-        auto i420_buffer = webrtc::I420Buffer::Create(adapted_width, adapted_height, dst_stride,
-                                                      dst_stride / 2, dst_stride / 2);
+        const int stride = (out_width + kBufferAlignment - 1) / kBufferAlignment * kBufferAlignment;
+        auto i420_buffer =
+            webrtc::I420Buffer::Create(out_width, out_height, stride, stride / 2, stride / 2);
         i420_buffer->ScaleFrom(*frame_buffer->ToI420());
-        dst_buffer = i420_buffer;
         if (traced) {
             latency::RecordSince(latency::Stage::kI420Scale, scale_start_us);
         }
+        Send(i420_buffer, timestamp_us, sensor_us);
+        return;
     }
 
-    if (traced) {
-        latency::SetSentResolution(adapted_width, adapted_height);
-        if (sensor_us != 0) {
-            latency::MarkCapture(translated_timestamp_us, sensor_us);
-            latency::Record(latency::Stage::kSensorToOnFrame, latency::NowUs() - sensor_us);
-        }
+    if (!hw_scaler_ || out_width != scaled_width_ || out_height != scaled_height_) {
+        scaled_width_ = out_width;
+        scaled_height_ = out_height;
+        hw_scaler_ =
+            CreateHwScaler({width, height, out_width, out_height, format,
+                            frame_buffer->GetDmaFd() > 0, true, frame_buffer->plane_height()});
+        DEBUG_PRINT("New scaler is set: %dx%d -> %dx%d", width, height, out_width, out_height);
     }
+    if (hw_scaler_) {
+        hw_scaler_->EmplaceBuffer(
+            frame_buffer, [this, timestamp_us, sensor_us](V4L2FrameBufferRef scaled_buffer) {
+                Send(scaled_buffer, timestamp_us, sensor_us);
+            });
+    }
+}
 
+void ScaleTrackSource::Send(webrtc::scoped_refptr<webrtc::VideoFrameBuffer> frame_buffer,
+                            int64_t timestamp_us, int64_t sensor_us) {
+    if (sensor_us != 0) {
+        latency::MarkCapture(timestamp_us, sensor_us);
+        latency::Record(latency::Stage::kSensorToOnFrame, latency::NowUs() - sensor_us);
+    }
     OnFrame(webrtc::VideoFrame::Builder()
-                .set_video_frame_buffer(dst_buffer)
+                .set_video_frame_buffer(frame_buffer)
                 .set_rotation(webrtc::kVideoRotation_0)
-                .set_timestamp_us(translated_timestamp_us)
+                .set_timestamp_us(timestamp_us)
                 .build());
 }
 
