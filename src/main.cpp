@@ -87,6 +87,9 @@ void Run(const AppConfig &args) {
 } // namespace
 
 int main(int argc, char *argv[]) {
+    // OpenSSL raises it on a reset connection; libmosquitto stopped ignoring it in 2.0.15.
+    std::signal(SIGPIPE, SIG_IGN);
+
     AppConfig args;
     try {
         Parser::ParseArgs(argc, argv, args);
