@@ -116,7 +116,8 @@ LibcameraCapturer::LibcameraCapturer(VideoCaptureConfig config)
       fps_(config.fps),
       rotation_(config.rotation),
       format_(config.format),
-      is_controls_updated_(false) {
+      is_controls_updated_(false),
+      stopping_(false) {
     streams_[0].width = config.width;
     streams_[0].height = config.height;
     streams_[1].width = config.sub_width;
@@ -124,7 +125,13 @@ LibcameraCapturer::LibcameraCapturer(VideoCaptureConfig config)
 }
 
 LibcameraCapturer::~LibcameraCapturer() {
-    camera_->stop();
+    // Null when no camera was found.
+    if (camera_) {
+        stopping_ = true;
+        camera_->stop();
+    }
+    // Before the buffers they use.
+    requests_.clear();
     for (auto &[fd, mapping] : mapped_buffers_) {
         munmap(mapping.first, mapping.second);
     }
@@ -136,8 +143,10 @@ LibcameraCapturer::~LibcameraCapturer() {
     allocator_.reset();
     heap_buffers_.clear();
     camera_config_.reset();
-    camera_->release();
-    camera_.reset();
+    if (camera_) {
+        camera_->release();
+        camera_.reset();
+    }
     cm_->stop();
 }
 
@@ -403,6 +412,10 @@ void LibcameraCapturer::AllocateIspBuffers(StreamState &stream) {
 }
 
 void LibcameraCapturer::RequestComplete(libcamera::Request *request) {
+    // stop() cancels the queued requests.
+    if (stopping_) {
+        return;
+    }
     if (request->status() == libcamera::Request::RequestCancelled) {
         DEBUG_PRINT("Request has been cancelled");
         exit(1);

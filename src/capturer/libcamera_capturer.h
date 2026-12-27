@@ -2,6 +2,7 @@
 #define LIBCAMERA_CAPTURER_H_
 
 #include <array>
+#include <atomic>
 #include <mutex>
 #include <vector>
 
@@ -52,6 +53,7 @@ class LibcameraCapturer : public VideoCapturer {
     uint32_t format_;
     std::mutex control_mutex_; // guards controls_ and is_controls_updated_
     bool is_controls_updated_;
+    std::atomic<bool> stopping_;
 
     std::unique_ptr<libcamera::CameraManager> cm_;
     std::shared_ptr<libcamera::Camera> camera_;
