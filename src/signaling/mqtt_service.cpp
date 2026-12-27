@@ -40,6 +40,7 @@ std::shared_ptr<MqttService> MqttService::Create(MqttConfig config,
 MqttService::MqttService(MqttConfig config, std::shared_ptr<PeerFactory> peer_factory)
     : peer_factory_(peer_factory),
       port_(config.port),
+      tls_(config.tls || config.port == 8883),
       uid_(config.uid),
       hostname_(config.host),
       username_(config.username),
@@ -304,13 +305,16 @@ void MqttService::Connect() {
     mosquitto_threaded_set(client, true);
     mosquitto_int_option(client, MOSQ_OPT_PROTOCOL_VERSION, MQTT_PROTOCOL_V5);
 
-    if (port_ == 8883) {
+    if (tls_) {
         mosquitto_int_option(client, MOSQ_OPT_TLS_USE_OS_CERTS, 1);
         // libmosquitto 2.0.11 can't connect a second time without a path.
         mosquitto_tls_set(client, nullptr, "/etc/ssl/certs", nullptr, nullptr, nullptr);
     }
 
     if (!username_.empty()) {
+        if (!tls_) {
+            WARN_PRINT("The MQTT login is not encrypted. Use --mqtt-tls if the broker has TLS.");
+        }
         mosquitto_username_pw_set(client, username_.c_str(), password_.c_str());
     }
 

@@ -94,7 +94,7 @@ The browser then connects to port `443` with the path `/mqtt`.
     --mqtt-password=<password>
 ```
 
-If the device connects to the broker over the internet, use TLS on port `8883` instead of `1883`. See the [Mosquitto TLS guide](https://mosquitto.org/man/mosquitto-tls-7.html).
+If the device connects to the broker over the internet, use TLS on port `8883` instead of `1883`. For TLS on any other port, add `--mqtt-tls`. See the [Mosquitto TLS guide](https://mosquitto.org/man/mosquitto-tls-7.html).
 
 ## The client library
 

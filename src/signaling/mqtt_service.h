@@ -40,6 +40,7 @@ class MqttService : public SignalingService {
   private:
     std::shared_ptr<PeerFactory> peer_factory_;
     int port_;
+    bool tls_;
     std::string uid_;
     std::string hostname_;
     std::string username_;
