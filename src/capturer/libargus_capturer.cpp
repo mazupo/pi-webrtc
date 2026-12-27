@@ -10,34 +10,25 @@ namespace {
 
 constexpr uint64_t kAcquireBufferTimeoutNs = 3'000'000'000;
 
-timeval ToTimeval(uint64_t timestamp_ns) {
-    timeval tv{};
-    tv.tv_sec = timestamp_ns / 1000000000ULL;
-    tv.tv_usec = (timestamp_ns % 1000000000ULL) / 1000ULL;
-    return tv;
-}
-
 EGLDisplay GetEglDisplay() {
-    return []() -> EGLDisplay {
-        if (const char *x11 = getenv("DISPLAY"); x11 && *x11) {
-            INFO_PRINT("Ignoring DISPLAY=%s; capturing on the Tegra device display.", x11);
-            unsetenv("DISPLAY");
-        }
+    if (const char *x11 = getenv("DISPLAY"); x11 && *x11) {
+        INFO_PRINT("Ignoring DISPLAY=%s; capturing on the Tegra device display.", x11);
+        unsetenv("DISPLAY");
+    }
 
-        EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        if (dpy == EGL_NO_DISPLAY) {
-            ERROR_PRINT("Cannot get an EGL display for the buffer stream");
-            return EGL_NO_DISPLAY;
-        }
-        if (eglInitialize(dpy, nullptr, nullptr) != EGL_TRUE) {
-            ERROR_PRINT("Failed to initialize the EGL display");
-            return EGL_NO_DISPLAY;
-        }
+    EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (dpy == EGL_NO_DISPLAY) {
+        ERROR_PRINT("Cannot get an EGL display for the buffer stream");
+        return EGL_NO_DISPLAY;
+    }
+    if (eglInitialize(dpy, nullptr, nullptr) != EGL_TRUE) {
+        ERROR_PRINT("Failed to initialize the EGL display");
+        return EGL_NO_DISPLAY;
+    }
 
-        const char *vendor = eglQueryString(dpy, EGL_VENDOR);
-        INFO_PRINT("EGL vendor: %s", vendor ? vendor : "unknown");
-        return dpy;
-    }();
+    const char *vendor = eglQueryString(dpy, EGL_VENDOR);
+    INFO_PRINT("EGL vendor: %s", vendor ? vendor : "unknown");
+    return dpy;
 }
 
 } // namespace
@@ -50,10 +41,7 @@ std::shared_ptr<LibargusCapturer> LibargusCapturer::Create(VideoCaptureConfig co
 }
 
 LibargusCapturer::LibargusCapturer(VideoCaptureConfig config)
-    : camera_id_(config.camera_id),
-      num_streams_(config.num_streams),
-      fps_(config.fps),
-      format_(V4L2_PIX_FMT_NV12),
+    : num_streams_(config.num_streams),
       config_(config) {}
 
 LibargusCapturer::~LibargusCapturer() {
@@ -76,10 +64,10 @@ void LibargusCapturer::Initialize() {
     output_streams_.resize(num_streams_);
 
     stream_handlers_.emplace_back(
-        StreamHandler::Create(0, Argus::Size2D<uint32_t>(config_.width, config_.height)));
+        std::make_unique<StreamHandler>(0, Argus::Size2D<uint32_t>(config_.width, config_.height)));
 
     if (has_sub_stream()) {
-        stream_handlers_.emplace_back(StreamHandler::Create(
+        stream_handlers_.emplace_back(std::make_unique<StreamHandler>(
             1, Argus::Size2D<uint32_t>(config_.sub_width, config_.sub_height)));
     }
 
@@ -103,13 +91,13 @@ void LibargusCapturer::InitStreams() {
         camera_devices.empty()) {
         throw std::runtime_error("No cameras available");
     }
-    if (camera_devices.size() <= static_cast<size_t>(camera_id_)) {
-        throw std::runtime_error("Camera device " + std::to_string(camera_id_) +
+    if (camera_devices.size() <= static_cast<size_t>(config_.camera_id)) {
+        throw std::runtime_error("Camera device " + std::to_string(config_.camera_id) +
                                  " requested but only " + std::to_string(camera_devices.size()) +
                                  " available.");
     }
 
-    camera_device_ = camera_devices[camera_id_];
+    camera_device_ = camera_devices[config_.camera_id];
     capture_session_.reset(icamera_provider->createCaptureSession(camera_device_));
     icapture_session_ = Argus::interface_cast<Argus::ICaptureSession>(capture_session_);
     if (!icapture_session_) {
@@ -132,8 +120,7 @@ void LibargusCapturer::InitStreams() {
         if (!output_streams_[i]) {
             throw std::runtime_error("Failed to create Argus buffer output stream");
         }
-        stream_handlers_[i]->SetOutputStream(output_streams_[i].get());
-        if (!stream_handlers_[i]->PrepareBuffers()) {
+        if (!stream_handlers_[i]->PrepareBuffers(output_streams_[i].get())) {
             throw std::runtime_error("Failed to prepare capture buffers");
         }
     }
@@ -148,12 +135,11 @@ void LibargusCapturer::InitStreams() {
             throw std::runtime_error("Failed to get IStreamSettings");
         }
         irequest_stream_settings->setPostProcessingEnable(true);
+    }
 
-        auto iac =
-            Argus::interface_cast<Argus::IAutoControlSettings>(irequest->getAutoControlSettings());
-        if (iac) {
-            iac->setIspDigitalGainRange(Argus::Range<float>(1.0f, 1.2f));
-        }
+    if (auto iac = Argus::interface_cast<Argus::IAutoControlSettings>(
+            irequest->getAutoControlSettings())) {
+        iac->setIspDigitalGainRange(Argus::Range<float>(1.0f, 1.2f));
     }
 
     auto isource_settings =
@@ -161,27 +147,27 @@ void LibargusCapturer::InitStreams() {
     if (!isource_settings) {
         throw std::runtime_error("Failed to get ISourceSettings");
     }
-    auto mode = FindBestSensorMode(config_.width, config_.height, fps_);
+    auto mode = FindBestSensorMode(config_.width, config_.height, config_.fps);
     if (!mode) {
         INFO_PRINT("No exact sensor mode found for %dx%d@%dfps; Argus will use default mode.",
-                   config_.width, config_.height, fps_);
+                   config_.width, config_.height, config_.fps);
     }
     isource_settings->setSensorMode(mode);
     isource_settings->setFrameDurationRange(
-        Argus::Range<uint64_t>(static_cast<uint64_t>(1e9 / fps_)));
+        Argus::Range<uint64_t>(static_cast<uint64_t>(1e9 / config_.fps)));
     float max_gain = (config_.controls.gain > 0.0f) ? config_.controls.gain : 8.0f;
     isource_settings->setGainRange(Argus::Range<float>(1.0f, max_gain));
 }
 
-bool StreamHandler::PrepareBuffers() {
-    i_buffer_stream_ = Argus::interface_cast<Argus::IBufferOutputStream>(output_stream_);
+bool StreamHandler::PrepareBuffers(Argus::OutputStream *stream) {
+    i_buffer_stream_ = Argus::interface_cast<Argus::IBufferOutputStream>(stream);
     if (!i_buffer_stream_) {
         ERROR_PRINT("Failed to get IBufferOutputStream");
         return false;
     }
 
-    egl_display_ = GetEglDisplay();
-    if (egl_display_ == EGL_NO_DISPLAY) {
+    EGLDisplay egl_display = GetEglDisplay();
+    if (egl_display == EGL_NO_DISPLAY) {
         return false;
     }
 
@@ -227,7 +213,7 @@ bool StreamHandler::PrepareBuffers() {
         }
 
         ibuffer_settings->setEGLImage(egl_image);
-        ibuffer_settings->setEGLDisplay(egl_display_);
+        ibuffer_settings->setEGLDisplay(egl_display);
         buffer.argus_buffer.reset(i_buffer_stream_->createBuffer(buffer_settings.get()));
 
         auto ibuffer = Argus::interface_cast<Argus::IBuffer>(buffer.argus_buffer);
@@ -246,7 +232,6 @@ bool StreamHandler::PrepareBuffers() {
         }
     }
 
-    SetFrameBuffer(WrapBuffer(buffers_[0]->dma_fd, {0, 0}));
     return true;
 }
 
@@ -293,26 +278,18 @@ void StreamHandler::CaptureImage() {
         latency::RecordCapture(latency::SensorUs(timestamp), latency::NowUs());
     }
 
-    SetFrameBuffer(frame_buffer);
-    subject_.Next(frame_buffer);
+    frames_.Publish(frame_buffer);
 
     i_buffer_stream_->releaseBuffer(buffer);
 }
 
 void StreamHandler::StartCapture() {
-    if (!output_stream_ || !i_buffer_stream_) {
-        ERROR_PRINT("Buffer output stream is null");
-        return;
-    }
-
     INFO_PRINT("stream %d initialized: %dx%d (zero-copy, %d buffers)", stream_idx_, width(),
                height(), kBufferCount);
 
     worker_ =
         std::make_unique<Worker>("argus buffer stream: " + std::to_string(stream_idx_), [this]() {
-            while (running_) {
-                CaptureImage();
-            }
+            CaptureImage();
         });
     worker_->Run();
 }
@@ -324,47 +301,34 @@ void StreamHandler::ReleaseBuffers() {
         if (buffer->surface) {
             NvBufSurfaceUnMapEglImage(buffer->surface, 0);
             NvBufSurfaceDestroy(buffer->surface);
-            buffer->surface = nullptr;
-            buffer->dma_fd = -1;
         }
     }
     buffers_.clear();
-    egl_display_ = EGL_NO_DISPLAY;
 }
 
 StreamHandler::~StreamHandler() {
-    running_ = false;
     if (i_buffer_stream_) {
         // Unblocks a worker parked in acquireBuffer().
         i_buffer_stream_->endOfStream();
     }
     worker_.reset();
-    SetFrameBuffer(nullptr);
     ReleaseBuffers();
 }
 
-int LibargusCapturer::fps() const { return fps_; }
+int LibargusCapturer::fps() const { return config_.fps; }
 
-int LibargusCapturer::width(int stream_idx) const {
-    if (stream_idx <= 0 || stream_idx >= num_streams_) {
-        return stream_handlers_[0]->width();
-    }
-    return stream_handlers_[stream_idx]->width();
+StreamHandler &LibargusCapturer::StreamAt(int stream_idx) const {
+    return *stream_handlers_[stream_idx > 0 && stream_idx < num_streams_ ? stream_idx : 0];
 }
 
-int LibargusCapturer::height(int stream_idx) const {
-    if (stream_idx <= 0 || stream_idx >= num_streams_) {
-        return stream_handlers_[0]->height();
-    }
-    return stream_handlers_[stream_idx]->height();
-}
+int LibargusCapturer::width(int stream_idx) const { return StreamAt(stream_idx).width(); }
 
-uint32_t LibargusCapturer::format() const { return format_; }
+int LibargusCapturer::height(int stream_idx) const { return StreamAt(stream_idx).height(); }
+
+uint32_t LibargusCapturer::format() const { return V4L2_PIX_FMT_NV12; }
 
 webrtc::scoped_refptr<webrtc::I420BufferInterface> LibargusCapturer::GetI420Frame(int stream_idx) {
-    auto idx = stream_idx <= 0 || stream_idx >= num_streams_ ? 0 : stream_idx;
-    auto frame_buffer = stream_handlers_[idx]->GetFrameBuffer();
-    return frame_buffer ? frame_buffer->ToI420() : nullptr;
+    return StreamAt(stream_idx).GetI420Frame();
 }
 
 void LibargusCapturer::StartCapture() {
@@ -379,10 +343,7 @@ void LibargusCapturer::StartCapture() {
 
 Subscription LibargusCapturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
                                          int stream_idx) {
-    if (stream_idx <= 0 || stream_idx >= num_streams_) {
-        return stream_handlers_[0]->Subscribe(std::move(callback));
-    }
-    return stream_handlers_[stream_idx]->Subscribe(std::move(callback));
+    return StreamAt(stream_idx).Subscribe(std::move(callback));
 }
 
 Argus::SensorMode *LibargusCapturer::FindBestSensorMode(int req_width, int req_height,

@@ -46,10 +46,7 @@ class AudioDeviceBridge : public webrtc::AudioDeviceModule {
     void SetCapturer(std::shared_ptr<AudioCapturer> capturer) {
         if (capturer) {
             sample_rate_ = capturer->sample_rate();
-            // Pre-allocate the int16 conversion buffer to match AudioCapturer's
-            // exact 10ms output size: frames_per_chunk() frames * channels.
-            pcm_buf_.resize(static_cast<size_t>(capturer->frames_per_chunk()) *
-                            capturer->channels());
+            pcm_buf_.resize(capturer->samples_per_chunk());
             subscription_ = capturer->Subscribe([this](const AudioBuffer &buf) {
                 OnAudioBuffer(buf);
             });
@@ -277,7 +274,7 @@ class AudioDeviceBridge : public webrtc::AudioDeviceModule {
         if (!buf.start || buf.channels == 0 || buf.length == 0)
             return;
 
-        const float *src = reinterpret_cast<const float *>(buf.start);
+        const float *src = buf.start;
         const size_t n_samples = buf.length; // interleaved float32 values
         const size_t n_channels = buf.channels;
         if (n_samples % n_channels != 0)

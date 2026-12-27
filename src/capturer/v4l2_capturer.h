@@ -1,11 +1,8 @@
 #ifndef V4L2_CAPTURER_H_
 #define V4L2_CAPTURER_H_
 
-#include <mutex>
-
-#include <modules/video_capture/video_capture.h>
-
 #include "capturer/capture_config.h"
+#include "capturer/frame_stream.h"
 #include "capturer/video_capturer.h"
 #include "codecs/frame_processor.h"
 #include "common/drop_counter.h"
@@ -39,7 +36,6 @@ class V4L2Capturer : public VideoCapturer {
     int width_;
     int height_;
     int rotation_;
-    int buffer_count_;
     bool hw_accel_;
     bool has_first_keyframe_;
     int dequeue_failures_;
@@ -49,17 +45,12 @@ class V4L2Capturer : public VideoCapturer {
     std::unique_ptr<Worker> worker_;
     std::unique_ptr<FrameProcessor> decoder_;
 
-    std::mutex frame_mtx_;
-    V4L2FrameBufferRef frame_buffer_;
-    Subject<V4L2FrameBufferRef> stream_subject_;
+    FrameStream frames_;
 
     void Initialize();
     void StartCapture() override;
     bool IsCompressedFormat() const;
     void CaptureImage();
-    void SetFrameBuffer(V4L2FrameBufferRef frame_buffer);
-    bool CheckMatchingDevice(std::string unique_name);
-    int GetCameraIndex(webrtc::VideoCaptureModule::DeviceInfo *device_info);
 };
 
 #endif

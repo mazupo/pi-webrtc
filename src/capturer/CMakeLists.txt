@@ -15,21 +15,7 @@ if(USE_LIBARGUS_CAPTURE)
     set(MULTIMEDIA_API_BASE /usr/src/jetson_multimedia_api)
     set(TEGRA_LIB_DIR /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/tegra)
 
-    list(APPEND CAPTURE_FILES
-        libargus_capturer.cpp
-
-        ${MULTIMEDIA_API_BASE}/samples/common/classes/NvBuffer.cpp
-        ${MULTIMEDIA_API_BASE}/samples/common/classes/NvLogging.cpp
-        ${MULTIMEDIA_API_BASE}/samples/common/classes/NvV4l2ElementPlane.cpp
-        ${MULTIMEDIA_API_BASE}/samples/common/classes/NvVideoEncoder.cpp
-        ${MULTIMEDIA_API_BASE}/samples/common/classes/NvElement.cpp
-        ${MULTIMEDIA_API_BASE}/samples/common/classes/NvV4l2Element.cpp
-        ${MULTIMEDIA_API_BASE}/samples/common/classes/NvElementProfiler.cpp
-
-        ${MULTIMEDIA_API_BASE}/argus/samples/utils/Thread.cpp
-        ${MULTIMEDIA_API_BASE}/argus/samples/utils/NativeBuffer.cpp
-        ${MULTIMEDIA_API_BASE}/argus/samples/utils/nvmmapi/NvNativeBuffer.cpp
-    )
+    list(APPEND CAPTURE_FILES libargus_capturer.cpp)
 
     link_directories(${TEGRA_LIB_DIR})
     find_library(NVARGUS_LIBRARY nvargus HINTS ${TEGRA_LIB_DIR})

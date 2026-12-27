@@ -13,7 +13,7 @@ if(USE_JETSON_HW_ENCODER)
         ${MULTIMEDIA_API_BASE}/samples/common/classes/NvV4l2ElementPlane.cpp
         ${MULTIMEDIA_API_BASE}/samples/common/classes/NvVideoDecoder.cpp
         ${MULTIMEDIA_API_BASE}/samples/common/classes/NvVideoEncoder.cpp
-        # ${MULTIMEDIA_API_BASE}/samples/common/classes/NvLogging.cpp
+        ${MULTIMEDIA_API_BASE}/samples/common/classes/NvLogging.cpp
 
         ${MULTIMEDIA_API_BASE}/argus/samples/utils/NativeBuffer.cpp
         ${MULTIMEDIA_API_BASE}/argus/samples/utils/nvmmapi/NvNativeBuffer.cpp
