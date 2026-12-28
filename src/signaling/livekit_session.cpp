@@ -380,6 +380,7 @@ void LiveKitSession::OnPeerState(livekit::SignalTarget target, PeerState state) 
     switch (state) {
         case PeerState::kConnected:
             down_.erase(target);
+            link_->OnMediaBack();
             if (target == livekit::SignalTarget::PUBLISHER) {
                 INFO_PRINT("Publishing to LiveKit.");
             }

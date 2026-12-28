@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,9 +49,8 @@ class CloudflareSession : public SfuSession,
     // Offers sent on this connection with no reply yet. Only the reply to the last offer counts.
     int unanswered_ = 0;
     bool offer_sent_ = false;
-    bool ready_sent_ = false;
     bool peer_was_connected_ = false;
-    std::chrono::steady_clock::time_point peer_down_since_;
+    std::optional<std::chrono::steady_clock::time_point> peer_down_since_;
     // Callbacks of an older PeerConnection compare this and return.
     uint64_t publication_ = 0;
 

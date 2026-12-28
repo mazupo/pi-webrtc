@@ -9,6 +9,8 @@
 #include <boost/beast/http.hpp>
 #include <boost/beast/ssl.hpp>
 
+#include "signaling/name_lookup.h"
+
 namespace beast = boost::beast;
 namespace http = beast::http;
 namespace net = boost::asio;
@@ -86,9 +88,9 @@ class Session : public std::enable_shared_from_this<Session> {
         : url_(std::move(url)),
           request_(std::move(request)),
           on_complete_(std::move(on_complete)),
+          ioc_(ioc),
           // Set up before the stream, which copies it.
           ssl_ctx_(VerifyingContext()),
-          resolver_(net::make_strand(ioc)),
           stream_(
               url_.use_tls
                   ? SocketVariant(std::in_place_type<beast::ssl_stream<beast::tcp_stream>>,
@@ -103,12 +105,13 @@ class Session : public std::enable_shared_from_this<Session> {
     HttpUrl url_;
     HttpClient::Request request_;
     HttpClient::OnCompleteFunc on_complete_;
+    net::io_context &ioc_;
     ssl::context ssl_ctx_;
-    tcp::resolver resolver_;
     SocketVariant stream_;
     beast::flat_buffer buffer_;
     http::request<http::string_body> req_;
     http::response<http::string_body> res_;
+    bool connected_ = false;
     bool completed_ = false;
 
     void OnResolve(beast::error_code ec, tcp::resolver::results_type results);
@@ -141,10 +144,10 @@ void Session::Start() {
     req_.prepare_payload();
 
     auto self = shared_from_this();
-    resolver_.async_resolve(url_.host, std::to_string(url_.port),
-                            [self](beast::error_code ec, tcp::resolver::results_type results) {
-                                self->OnResolve(ec, results);
-                            });
+    LookUp(ioc_, url_.host, url_.port,
+           [self](const beast::error_code &ec, const tcp::resolver::results_type &results) {
+               self->OnResolve(ec, results);
+           });
 }
 
 void Session::OnResolve(beast::error_code ec, tcp::resolver::results_type results) {
@@ -157,7 +160,7 @@ void Session::OnResolve(beast::error_code ec, tcp::resolver::results_type result
     std::visit(
         [this, self, &results](auto &stream) {
             auto &lowest = beast::get_lowest_layer(stream);
-            lowest.expires_after(std::chrono::seconds(request_.timeout_sec));
+            lowest.expires_after(std::chrono::seconds(kTcpConnectTimeoutSec));
             lowest.async_connect(results, [self](beast::error_code ec, tcp::endpoint) {
                 self->OnConnect(ec);
             });
@@ -170,6 +173,7 @@ void Session::OnConnect(beast::error_code ec) {
         Finish(false, 0, "Failed to connect to " + url_.host + ": " + ec.message());
         return;
     }
+    connected_ = true;
 
     if (!url_.use_tls) {
         Write();
@@ -177,6 +181,7 @@ void Session::OnConnect(beast::error_code ec) {
     }
 
     auto &stream = std::get<beast::ssl_stream<beast::tcp_stream>>(stream_);
+    beast::get_lowest_layer(stream).expires_after(std::chrono::seconds(request_.timeout_sec));
     if (!SSL_set_tlsext_host_name(stream.native_handle(), url_.host.c_str())) {
         Finish(false, 0, "Failed to set SNI hostname");
         return;
@@ -246,7 +251,7 @@ void Session::Finish(bool ok, int status, const std::string &body) {
 
     if (on_complete_) {
         auto callback = std::move(on_complete_);
-        callback(HttpClient::Response{ok, status, body});
+        callback(HttpClient::Response{ok, status, body, connected_});
     }
 }
 
