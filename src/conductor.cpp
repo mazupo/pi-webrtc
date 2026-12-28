@@ -273,6 +273,7 @@ webrtc::scoped_refptr<RtcPeer> Conductor::CreatePeerConnection(PeerConfig config
     }
 
     peer->SetPeer(result.MoveValue());
+    peer->SetSctpFactory(sctp_factory_);
     peer->SetEndpointRegistry(endpoint_registry_); // null unless --enable-ipc
     peer->SetRequestSink(request_handler_.get());
 
@@ -385,6 +386,9 @@ void Conductor::InitializePeerConnectionFactory() {
     deps.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
     deps.network_monitor_factory = std::make_unique<RtcNetworkMonitorFactory>();
     deps.network_controller_factory = std::make_unique<DropRecoveryFactory>();
+    auto sctp_factory = std::make_unique<SctpFactory>(network_thread_.get());
+    sctp_factory_ = sctp_factory.get();
+    deps.sctp_factory = std::move(sctp_factory);
 
     webrtc::EnableMedia(deps);
 
