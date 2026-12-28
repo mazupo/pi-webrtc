@@ -8,6 +8,7 @@
 #include <netinet/tcp.h>
 
 #include "common/logging.h"
+#include "signaling/name_lookup.h"
 
 namespace beast = boost::beast;
 namespace websocket = beast::websocket;
@@ -17,7 +18,7 @@ using tcp = net::ip::tcp;
 
 namespace {
 
-constexpr int kConnectTimeoutSec = 10;
+constexpr int kTlsTimeoutSec = 10;
 
 struct WsUrl {
     bool use_tls = false;
@@ -87,7 +88,6 @@ std::shared_ptr<WebSocketClient> WebSocketClient::Create(net::io_context &ioc) {
 WebSocketClient::WebSocketClient(net::io_context &ioc)
     : ioc_(ioc),
       ssl_ctx_(ssl::context::tls_client),
-      resolver_(ioc),
       ping_timer_(ioc),
       silence_timer_(ioc) {}
 
@@ -125,11 +125,11 @@ void WebSocketClient::Open(const std::string &url) {
         ws_.emplace<PlainStream>(ioc_);
     }
 
-    resolver_.async_resolve(
-        host_, std::to_string(port_),
-        [self = shared_from_this()](beast::error_code ec, tcp::resolver::results_type results) {
-            self->OnResolve(ec, results);
-        });
+    LookUp(ioc_, host_, port_,
+           [self = shared_from_this()](const beast::error_code &ec,
+                                       const tcp::resolver::results_type &results) {
+               self->OnResolve(ec, results);
+           });
 }
 
 void WebSocketClient::OnResolve(beast::error_code ec, tcp::resolver::results_type results) {
@@ -143,7 +143,7 @@ void WebSocketClient::OnResolve(beast::error_code ec, tcp::resolver::results_typ
 
     auto connect = [this, &results](auto &ws) {
         auto &tcp_stream = beast::get_lowest_layer(ws);
-        tcp_stream.expires_after(std::chrono::seconds(kConnectTimeoutSec));
+        tcp_stream.expires_after(std::chrono::seconds(kTcpConnectTimeoutSec));
         tcp_stream.async_connect(results,
                                  [self = shared_from_this()](beast::error_code ec, tcp::endpoint) {
                                      self->OnConnect(ec);
@@ -172,6 +172,7 @@ void WebSocketClient::OnConnect(beast::error_code ec) {
     }
 
     auto &ssl_stream = tls->next_layer();
+    beast::get_lowest_layer(ssl_stream).expires_after(std::chrono::seconds(kTlsTimeoutSec));
     if (!SSL_set_tlsext_host_name(ssl_stream.native_handle(), host_.c_str())) {
         Finish(0, "could not set the TLS server name");
         return;
@@ -421,7 +422,6 @@ void WebSocketClient::Finish(int code, const std::string &reason) {
 
     ping_timer_.cancel();
     silence_timer_.cancel();
-    resolver_.cancel();
     // A write in progress still reads the first frame; its handler clears it.
     if (writing_) {
         write_queue_.erase(std::next(write_queue_.begin()), write_queue_.end());

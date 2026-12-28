@@ -62,7 +62,6 @@ class WebSocketClient : public std::enable_shared_from_this<WebSocketClient> {
     boost::asio::io_context &ioc_;
     boost::asio::ssl::context ssl_ctx_;
     std::variant<std::monostate, PlainStream, TlsStream> ws_;
-    boost::asio::ip::tcp::resolver resolver_;
     boost::asio::steady_timer ping_timer_;
     boost::asio::steady_timer silence_timer_;
     boost::beast::flat_buffer buffer_;

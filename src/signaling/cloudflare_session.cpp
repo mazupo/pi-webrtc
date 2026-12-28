@@ -1,6 +1,7 @@
 #include "signaling/cloudflare_session.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "common/logging.h"
 
@@ -13,6 +14,8 @@ constexpr int kPingIntervalSec = 15;
 constexpr int kPingTimeoutSec = 35;
 constexpr int kConnectTimeoutSec = 20;
 constexpr int kPeerDownGraceSec = 10;
+// Cloudflare keeps a silent connection this long.
+constexpr int kIceTimeoutMs = 30000;
 constexpr int kHealthIntervalSec = 2;
 constexpr int kPublishRetrySec = 3;
 constexpr int kNominationCheckMs = 250;
@@ -69,7 +72,6 @@ bool CloudflareSession::Send(const protocol::DeviceRequest &request) {
 }
 
 void CloudflareSession::SendReady() {
-    ready_sent_ = true;
     protocol::DeviceRequest request;
     request.mutable_ready();
     Send(request);
@@ -139,6 +141,10 @@ void CloudflareSession::OnJoined(const protocol::DeviceJoined &joined) {
     unanswered_ = 0;
     if (!publishing_) {
         return;
+    }
+    // Give the media time to follow.
+    if (peer_down_since_) {
+        peer_down_since_ = std::chrono::steady_clock::now();
     }
     // Without the generation of an answer in the token, the worker starts over and says so here.
     if (joined.state() == protocol::DEVICE_STATE_SLEEPING) {
@@ -265,6 +271,7 @@ void CloudflareSession::StartPublishing() {
     // The SFU may hold DTLS until the pair is nominated. Check often so that happens early.
     config.ice_check_interval_strong_connectivity = kNominationCheckMs;
     config.stable_writable_connection_ping_interval_ms = kNominationCheckMs;
+    config.ice_inactive_timeout = kIceTimeoutMs;
 
     peer_ = peer_factory_->CreatePeerConnection(config);
     if (!peer_) {
@@ -353,6 +360,7 @@ void CloudflareSession::StartPublishing() {
     });
 
     peer_->CreateOffer();
+    peer_down_since_ = std::chrono::steady_clock::now();
     MonitorPeer(publication);
 }
 
@@ -368,9 +376,8 @@ void CloudflareSession::StopPublishing() {
 
     generation_ = 0;
     offer_sent_ = false;
-    ready_sent_ = false;
     peer_was_connected_ = false;
-    peer_down_since_ = {};
+    peer_down_since_.reset();
 }
 
 void CloudflareSession::RetryPublishing(const std::string &reason, int delay_sec) {
@@ -394,12 +401,13 @@ void CloudflareSession::RetryPublishing(const std::string &reason, int delay_sec
 
 void CloudflareSession::OnPeerState(PeerState state) {
     if (state == PeerState::kConnected) {
-        peer_was_connected_ = true;
-        peer_down_since_ = {};
-        if (!ready_sent_) {
+        peer_down_since_.reset();
+        if (!std::exchange(peer_was_connected_, true)) {
             INFO_PRINT("Publishing to Cloudflare (generation %u).", generation_);
             SendReady();
         }
+    } else if (state == PeerState::kDisconnected) {
+        peer_down_since_ = std::chrono::steady_clock::now();
     } else if (state == PeerState::kFailed) {
         RetryPublishing("the PeerConnection failed", 0);
     }
@@ -419,19 +427,12 @@ void CloudflareSession::MonitorPeer(uint64_t publication) {
                 return;
             }
 
-            if (self->peer_->is_connected()) {
-                self->peer_was_connected_ = true;
-                self->peer_down_since_ = {};
-            } else {
-                auto now = std::chrono::steady_clock::now();
-                if (self->peer_down_since_.time_since_epoch().count() == 0) {
-                    self->peer_down_since_ = now;
-                }
+            if (self->peer_down_since_) {
+                bool network_is_out = self->peer_was_connected_ && !self->link_->CheckServer();
                 // Before the first connect: the connect timeout. After: time for ICE to recover.
                 auto limit = self->peer_was_connected_ ? kPeerDownGraceSec : kConnectTimeoutSec;
-                auto down =
-                    std::chrono::duration_cast<std::chrono::seconds>(now - self->peer_down_since_);
-                if (down.count() >= limit) {
+                auto down = std::chrono::steady_clock::now() - *self->peer_down_since_;
+                if (!network_is_out && down >= std::chrono::seconds(limit)) {
                     self->RetryPublishing(self->peer_was_connected_
                                               ? "the PeerConnection dropped"
                                               : "the PeerConnection did not connect",

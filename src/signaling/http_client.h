@@ -24,6 +24,7 @@ class HttpClient {
         bool ok = false;  // the transport succeeded and the status is 2xx
         int status = 0;   // 0 when the request never reached a response
         std::string body; // the response body, or the failure reason when !ok
+        bool connected = false;
     };
 
     using OnCompleteFunc = std::function<void(const Response &)>;

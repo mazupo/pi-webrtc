@@ -18,6 +18,9 @@ class SfuLink {
     virtual void Reconnect(const std::string &reason) = 0;
     // Connects again, unless it does already: then the old media connection no longer matters.
     virtual void OnMediaLost(const std::string &reason) = 0;
+    // Whether the server answers. Reconnects if not.
+    virtual bool CheckServer() = 0;
+    virtual void OnMediaBack() = 0;
     // Another connection uses this --uid.
     virtual void OnIdInUse() = 0;
     // The viewer in control, or empty.

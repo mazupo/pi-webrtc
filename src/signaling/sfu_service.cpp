@@ -90,7 +90,6 @@ void SfuService::Connect() {
 void SfuService::Disconnect() {
     stopped_ = true;
     network_monitor_ = nullptr;
-    connection_++;
     reconnect_timer_.cancel();
     check_timer_.cancel();
     if (session_) {
@@ -105,6 +104,7 @@ void SfuService::StartConnection() {
         return;
     }
     reconnect_pending_ = false;
+    tried_at_ = std::chrono::steady_clock::now();
     RequestToken(++connection_);
 }
 
@@ -139,7 +139,8 @@ void SfuService::RequestToken(uint64_t connection) {
                 if (res.status == 401) {
                     reason += " Check --sfu-key: it must be the server's device public key.";
                 }
-                self->ScheduleReconnect("no access token from " + self->token_url_ + ", " + reason);
+                self->ScheduleReconnect("no access token from " + self->token_url_ + ", " + reason,
+                                        !res.connected);
                 return;
             }
             self->OnToken(connection, res.body);
@@ -251,11 +252,9 @@ void SfuService::CheckSocket() {
     check_timer_.async_wait([weak_self = weak_from_this(),
                              connection = connection_](const boost::system::error_code &ec) {
         auto self = weak_self.lock();
-        if (ec || !self || connection != self->connection_ || !self->socket_->is_stuck()) {
-            return;
+        if (!ec && self && connection == self->connection_) {
+            self->CheckServer();
         }
-        INFO_PRINT("The new network drops the old connection. Connecting to the SFU server again.");
-        self->StartOver();
     });
 }
 
@@ -279,23 +278,27 @@ std::string SfuService::CurrentRoute() const {
     return route;
 }
 
-void SfuService::ScheduleReconnect(const std::string &reason) {
+void SfuService::ScheduleReconnect(const std::string &reason, bool unreachable) {
     if (stopped_ || reconnect_pending_) {
         return;
     }
     reconnect_pending_ = true;
-    connection_++;
     // The session stays, so the stream goes on while reconnecting.
     DropSocket(kCloseReconnecting, "reconnecting");
 
-    int delay = kMinReconnectDelaySec << std::min(retry_count_, 5);
-    delay = std::min(delay, kMaxReconnectDelaySec);
-    retry_count_++;
+    int delay = kMinReconnectDelaySec;
+    // Wait longer only for a busy server.
+    if (!unreachable) {
+        delay = std::min(delay << std::min(retry_count_, 5), kMaxReconnectDelaySec);
+        retry_count_++;
+    }
 
     // So devices do not all return at once.
     int jitter_ms = std::random_device{}() % 500;
-    ERROR_PRINT("SFU server connection failed (%s), reconnecting in %d.%03ds", reason.c_str(),
-                delay, jitter_ms);
+    if (!unreachable || failed_connects_.Add() > 0) {
+        ERROR_PRINT("SFU server connection failed (%s), reconnecting in %d.%03ds", reason.c_str(),
+                    delay, jitter_ms);
+    }
 
     reconnect_timer_.expires_after(std::chrono::milliseconds(delay * 1000 + jitter_ms));
     reconnect_timer_.async_wait(
@@ -309,10 +312,11 @@ void SfuService::ScheduleReconnect(const std::string &reason) {
 }
 
 void SfuService::DropSocket(int code, const std::string &reason) {
+    // Its callbacks belong to an older connection now and are ignored.
+    connection_++;
     if (!socket_) {
         return;
     }
-    // Its callbacks belong to an older connection now and are ignored.
     auto socket = std::move(socket_);
     socket_ = nullptr;
     socket->Close(code, reason);
@@ -339,12 +343,33 @@ void SfuService::StartPing(const std::string &frame, bool text, int interval_sec
 
 void SfuService::OnJoined() {
     retry_count_ = 0;
+    failed_connects_ = {};
     joined_connection_ = connection_;
 }
 
 void SfuService::OnMediaLost(const std::string &reason) {
     if (joined_connection_ == connection_) {
         ScheduleReconnect(reason);
+    }
+}
+
+bool SfuService::CheckServer() {
+    if (joined_connection_ != connection_) {
+        return false;
+    }
+    if (socket_->is_stuck()) {
+        INFO_PRINT("The SFU server does not answer. Connecting again.");
+        StartOver();
+        return false;
+    }
+    socket_->Ping();
+    return true;
+}
+
+void SfuService::OnMediaBack() {
+    if (joined_connection_ != connection_ &&
+        std::chrono::steady_clock::now() - tried_at_ > std::chrono::seconds(1)) {
+        StartOver();
     }
 }
 
