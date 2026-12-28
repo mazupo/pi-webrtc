@@ -20,6 +20,7 @@
 #include "rtc/datachannel/ipc_channel.h"
 #include "rtc/datachannel/request_sink.h"
 #include "rtc/datachannel/rtc_channel.h"
+#include "rtc/datachannel/sctp_factory.h"
 
 // Which signaling backend a peer belongs to. Everything that varies between backends is
 // derived from this one value, so adding a backend is a change in one place.
@@ -115,6 +116,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     void SetSink(webrtc::VideoSinkInterface<webrtc::VideoFrame> *video_sink_obj);
     void SetPeer(webrtc::scoped_refptr<webrtc::PeerConnectionInterface> peer);
     webrtc::scoped_refptr<webrtc::PeerConnectionInterface> GetPeer();
+    void SetSctpFactory(SctpFactory *factory);
     void SetEndpointRegistry(std::shared_ptr<EndpointRegistry> registry);
     void OnExpired(OnExpiredFunc func);
     void OnConnectionState(OnConnectionStateFunc func);
@@ -123,7 +125,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     std::vector<webrtc::scoped_refptr<webrtc::RtpTransceiverInterface>> LocalTracks() const;
     // Stops or starts encoding. The tracks stay published.
     void SetSending(bool on);
-    // Goes back to live video after a drop.
+    // Goes back to live video and control after a drop.
     void OnDropOver();
     std::shared_ptr<RtcChannel> CreateDataChannel(ChannelRole role,
                                                   std::optional<int> id = std::nullopt);
@@ -230,6 +232,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
         webrtc::PeerConnectionInterface::SignalingState::kStable;
     std::unique_ptr<webrtc::SessionDescriptionInterface> modified_desc_;
 
+    SctpFactory *sctp_factory_ = nullptr;
     std::shared_ptr<EndpointRegistry> endpoint_registry_;
     mutable std::mutex channels_mutex_;
     std::map<ChannelRole, std::shared_ptr<RtcChannel>> channels_;

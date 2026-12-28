@@ -63,6 +63,7 @@ class Conductor : public PeerFactory {
     std::shared_ptr<AudioCapturer> audio_capture_source_;
     webrtc::scoped_refptr<AudioDeviceBridge> adm_;
     webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> peer_connection_factory_;
+    SctpFactory *sctp_factory_ = nullptr;
     webrtc::scoped_refptr<webrtc::AudioTrackInterface> audio_track_;
     std::vector<CameraInstance> camera_instances_;
 
