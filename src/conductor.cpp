@@ -27,6 +27,7 @@
 #include "common/logging.h"
 #include "ipc/gamepad_endpoint.h"
 #include "ipc/ipc_endpoint.h"
+#include "rtc/drop_recovery.h"
 #include "rtc/rtc_network_monitor.h"
 #include "track/hw_scale_track_source.h"
 
@@ -238,8 +239,14 @@ webrtc::scoped_refptr<RtcPeer> Conductor::CreatePeerConnection(PeerConfig config
     auto peer = RtcPeer::Create(config);
     // When two offers cross, the viewer's can replace ours.
     config.enable_implicit_rollback = peer->can_renegotiate();
-    auto result = peer_connection_factory_->CreatePeerConnectionOrError(
-        config, webrtc::PeerConnectionDependencies(peer.get()));
+    webrtc::PeerConnectionDependencies deps(peer.get());
+    // Terminate() releases the peer held here.
+    deps.trials = DropRecoveryTrials([thread = signaling_thread_.get(), peer]() {
+        thread->PostTask([peer]() {
+            peer->OnDropOver();
+        });
+    });
+    auto result = peer_connection_factory_->CreatePeerConnectionOrError(config, std::move(deps));
 
     if (!result.ok()) {
         DEBUG_PRINT("Peer connection is failed to create!");
@@ -308,7 +315,7 @@ void Conductor::InitializePeerConnectionFactory() {
         }
     }
 
-    webrtc::Environment env = webrtc::CreateEnvironment();
+    webrtc::Environment env = webrtc::CreateEnvironment(DropRecoveryTrials());
 
     worker_thread_->BlockingCall([&]() {
         use_alsa_audio_capture_ =
@@ -347,6 +354,7 @@ void Conductor::InitializePeerConnectionFactory() {
         webrtc::LibvpxVp9DecoderTemplateAdapter, webrtc::Dav1dDecoderTemplateAdapter>>();
     deps.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
     deps.network_monitor_factory = std::make_unique<RtcNetworkMonitorFactory>();
+    deps.network_controller_factory = std::make_unique<DropRecoveryFactory>();
 
     webrtc::EnableMedia(deps);
 
