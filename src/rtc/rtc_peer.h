@@ -170,6 +170,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     void AwaitAnswer();
     void SendOfferAgain();
     void StopAwaitingAnswer();
+    void SendKeyFrames();
     std::vector<SenderState> ActiveSenders() const;
     void RestoreSenders();
     bool ApplyRemoteSdp(const std::string &sdp, const std::string &type);
@@ -213,6 +214,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     int refused_offers_ = 0;
     std::atomic<bool> expects_offer_ = false;
     std::atomic<bool> is_connected_ = false;
+    bool was_connected_ = false;
     std::atomic<bool> is_expired_ = false;
     std::atomic<bool> is_terminating_ = false;
     OnExpiredFunc on_expired_fn_ = nullptr;
@@ -222,8 +224,6 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> sdp_emit_safety_;
     webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> answer_safety_;
 
-    // The local network of the selected candidate pair, or 0.
-    uint16_t network_id_ = 0;
     std::string modified_sdp_;
     webrtc::PeerConnectionInterface::SignalingState signaling_state_ =
         webrtc::PeerConnectionInterface::SignalingState::kStable;

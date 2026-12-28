@@ -472,6 +472,9 @@ void RtcPeer::OnConnectionChange(webrtc::PeerConnectionInterface::PeerConnection
     DEBUG_PRINT("OnConnectionChange => %s", std::string(state).c_str());
     if (new_state == webrtc::PeerConnectionInterface::PeerConnectionState::kConnected) {
         is_connected_.store(true);
+        if (std::exchange(was_connected_, true)) {
+            SendKeyFrames();
+        }
         // Cancel the pending connect deadline.
         RenewSafetyFlag(connect_deadline_safety_);
         OfferIfNeeded();
@@ -500,14 +503,15 @@ void RtcPeer::OnIceCandidate(const webrtc::IceCandidateInterface *candidate) {
     }
 }
 
-void RtcPeer::OnIceSelectedCandidatePairChanged(const webrtc::CandidatePairChangeEvent &event) {
-    auto network = event.selected_candidate_pair.local_candidate().network_id();
-    auto previous = std::exchange(network_id_, network);
-    if (previous == 0 || previous == network) {
-        return;
+void RtcPeer::OnIceSelectedCandidatePairChanged(const webrtc::CandidatePairChangeEvent &) {
+    if (is_connected_.load()) {
+        DEBUG_PRINT("The peer connection moved to another path (%s).", id_.c_str());
+        SendKeyFrames();
     }
-    DEBUG_PRINT("The peer connection moved to another network (%s).", id_.c_str());
-    // Frames were lost on the way. Without a key frame, viewers wait seconds for them.
+}
+
+// So viewers do not wait for the frames lost on the way.
+void RtcPeer::SendKeyFrames() {
     for (auto &transceiver : LocalTracks()) {
         if (transceiver->media_type() == webrtc::MediaType::VIDEO) {
             transceiver->sender()->GenerateKeyFrame({});
