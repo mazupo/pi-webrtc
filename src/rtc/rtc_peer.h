@@ -123,6 +123,8 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     std::vector<webrtc::scoped_refptr<webrtc::RtpTransceiverInterface>> LocalTracks() const;
     // Stops or starts encoding. The tracks stay published.
     void SetSending(bool on);
+    // Goes back to live video after a drop.
+    void OnDropOver();
     std::shared_ptr<RtcChannel> CreateDataChannel(ChannelRole role,
                                                   std::optional<int> id = std::nullopt);
     std::shared_ptr<RtcChannel> GetChannel(ChannelRole role) const;
@@ -170,7 +172,6 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     void AwaitAnswer();
     void SendOfferAgain();
     void StopAwaitingAnswer();
-    void SendKeyFrames();
     std::vector<SenderState> ActiveSenders() const;
     void RestoreSenders();
     bool ApplyRemoteSdp(const std::string &sdp, const std::string &type);
