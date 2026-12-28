@@ -9,6 +9,7 @@ add_library(${PROJECT_NAME}
     peer_registry.cpp
     mqtt_service.cpp
     http_client.cpp
+    name_lookup.cpp
     websocket_client.cpp
     cloudflare_session.cpp
     livekit_session.cpp

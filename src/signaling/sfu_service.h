@@ -1,6 +1,7 @@
 #ifndef SFU_SERVICE_H_
 #define SFU_SERVICE_H_
 
+#include <chrono>
 #include <memory>
 #include <string>
 
@@ -34,6 +35,8 @@ class SfuService : public SignalingService,
     void OnJoined() override;
     void Reconnect(const std::string &reason) override { ScheduleReconnect(reason); }
     void OnMediaLost(const std::string &reason) override;
+    bool CheckServer() override;
+    void OnMediaBack() override;
     void OnIdInUse() override;
     void SetController(const std::string &controller) override;
     const std::string &controller() const override { return controller_; }
@@ -53,8 +56,11 @@ class SfuService : public SignalingService,
     // Sent with each token request. Another process with this --uid has another one.
     const std::string secret_;
     int retry_count_ = 0;
+    // Tries in a row that did not reach the server.
+    int unreachable_count_ = 0;
     bool stopped_ = false;
     bool reconnect_pending_ = false;
+    std::chrono::steady_clock::time_point tried_at_;
     // Callbacks of an older connection compare this and return.
     uint64_t connection_ = 0;
     // The last one that the server let in.
@@ -74,7 +80,7 @@ class SfuService : public SignalingService,
     void CheckSocket();
     void StartOver();
     std::string CurrentRoute() const;
-    void ScheduleReconnect(const std::string &reason);
+    void ScheduleReconnect(const std::string &reason, bool unreachable = false);
     void DropSocket(int code, const std::string &reason);
 };
 

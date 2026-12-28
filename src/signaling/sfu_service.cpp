@@ -24,6 +24,7 @@ constexpr int kMaxReconnectDelaySec = 30;
 constexpr int kSlowRetryCount = 4; // 16 s, then 30 s
 constexpr int kApiTimeoutSec = 10;
 constexpr int kCheckSec = 3;
+constexpr int kLogInterval = 10;
 // Not 1000/1001: those make the worker remove the device from its rooms.
 constexpr int kCloseReconnecting = 3000;
 
@@ -105,6 +106,7 @@ void SfuService::StartConnection() {
         return;
     }
     reconnect_pending_ = false;
+    tried_at_ = std::chrono::steady_clock::now();
     RequestToken(++connection_);
 }
 
@@ -139,7 +141,8 @@ void SfuService::RequestToken(uint64_t connection) {
                 if (res.status == 401) {
                     reason += " Check --sfu-key: it must be the server's device public key.";
                 }
-                self->ScheduleReconnect("no access token from " + self->token_url_ + ", " + reason);
+                self->ScheduleReconnect("no access token from " + self->token_url_ + ", " + reason,
+                                        res.status == 0);
                 return;
             }
             self->OnToken(connection, res.body);
@@ -262,6 +265,7 @@ void SfuService::CheckSocket() {
 void SfuService::StartOver() {
     // The failures on the old network do not count.
     retry_count_ = 0;
+    connection_++;
     reconnect_timer_.cancel();
     DropSocket(kCloseReconnecting, "reconnecting");
     StartConnection();
@@ -279,7 +283,7 @@ std::string SfuService::CurrentRoute() const {
     return route;
 }
 
-void SfuService::ScheduleReconnect(const std::string &reason) {
+void SfuService::ScheduleReconnect(const std::string &reason, bool unreachable) {
     if (stopped_ || reconnect_pending_) {
         return;
     }
@@ -288,14 +292,19 @@ void SfuService::ScheduleReconnect(const std::string &reason) {
     // The session stays, so the stream goes on while reconnecting.
     DropSocket(kCloseReconnecting, "reconnecting");
 
-    int delay = kMinReconnectDelaySec << std::min(retry_count_, 5);
-    delay = std::min(delay, kMaxReconnectDelaySec);
-    retry_count_++;
+    int delay = kMinReconnectDelaySec;
+    // Longer waits spare a busy server. During an outage they only delay the way back.
+    if (!unreachable) {
+        delay = std::min(delay << std::min(retry_count_, 5), kMaxReconnectDelaySec);
+        retry_count_++;
+    }
 
     // So devices do not all return at once.
     int jitter_ms = std::random_device{}() % 500;
-    ERROR_PRINT("SFU server connection failed (%s), reconnecting in %d.%03ds", reason.c_str(),
-                delay, jitter_ms);
+    if (!unreachable || unreachable_count_++ % kLogInterval == 0) {
+        ERROR_PRINT("SFU server connection failed (%s), reconnecting in %d.%03ds", reason.c_str(),
+                    delay, jitter_ms);
+    }
 
     reconnect_timer_.expires_after(std::chrono::milliseconds(delay * 1000 + jitter_ms));
     reconnect_timer_.async_wait(
@@ -339,12 +348,36 @@ void SfuService::StartPing(const std::string &frame, bool text, int interval_sec
 
 void SfuService::OnJoined() {
     retry_count_ = 0;
+    unreachable_count_ = 0;
     joined_connection_ = connection_;
 }
 
 void SfuService::OnMediaLost(const std::string &reason) {
     if (joined_connection_ == connection_) {
         ScheduleReconnect(reason);
+    }
+}
+
+bool SfuService::CheckServer() {
+    if (joined_connection_ != connection_) {
+        return false;
+    }
+    if (socket_->is_stuck()) {
+        INFO_PRINT("The SFU server does not answer. Connecting again.");
+        StartOver();
+        return false;
+    }
+    socket_->Ping();
+    return true;
+}
+
+void SfuService::OnMediaBack() {
+    if (joined_connection_ == connection_) {
+        return;
+    }
+    // One that just began gets through too.
+    if (std::chrono::steady_clock::now() - tried_at_ > std::chrono::seconds(1)) {
+        StartOver();
     }
 }
 
