@@ -196,6 +196,8 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> RtcPeer::GetPeer() {
     return peer_connection_;
 }
 
+void RtcPeer::SetSctpFactory(SctpFactory *factory) { sctp_factory_ = factory; }
+
 void RtcPeer::SetEndpointRegistry(std::shared_ptr<EndpointRegistry> registry) {
     endpoint_registry_ = std::move(registry);
 }
@@ -281,6 +283,7 @@ void RtcPeer::OnDropOver() {
     if (is_terminating_.load()) {
         return;
     }
+    sctp_factory_->OnDropOver();
     for (auto &transceiver : LocalTracks()) {
         if (transceiver->media_type() == webrtc::MediaType::VIDEO) {
             // This call restarts the stream, so no old frames are resent. No selector is used.
