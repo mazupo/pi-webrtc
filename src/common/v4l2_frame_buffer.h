@@ -5,6 +5,8 @@
 
 #include <cstdint>
 #include <linux/videodev2.h>
+#include <memory>
+#include <utility>
 
 #include <api/video/i420_buffer.h>
 #include <rtc_base/memory/aligned_malloc.h>
@@ -35,6 +37,8 @@ class V4L2FrameBuffer : public webrtc::VideoFrameBuffer {
     V4L2Buffer GetRawBuffer();
     int GetDmaFd() const;
     void SetTimestamp(timeval timestamp);
+    // Held as long as the frame, for an owner that waits until its frames are gone.
+    void SetToken(std::shared_ptr<void> token) { token_ = std::move(token); }
     webrtc::scoped_refptr<V4L2FrameBuffer> Clone() const;
 
   protected:
@@ -53,6 +57,7 @@ class V4L2FrameBuffer : public webrtc::VideoFrameBuffer {
     timeval timestamp_;
     V4L2Buffer buffer_;
     std::unique_ptr<uint8_t, webrtc::AlignedFreeDeleter> data_;
+    std::shared_ptr<void> token_;
 
     V4L2FrameBuffer(int width, int height, uint32_t format, int size, uint32_t flags,
                     timeval timestamp);

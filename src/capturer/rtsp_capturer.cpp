@@ -2,7 +2,9 @@
 
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstring>
+#include <stdexcept>
 
 extern "C" {
 #include <libavutil/opt.h>
@@ -53,12 +55,13 @@ bool IsAnnexB(const uint8_t *data, int size) {
 
 std::shared_ptr<RtspCapturer> RtspCapturer::Create(VideoCaptureConfig config) {
     auto ptr = std::make_shared<RtspCapturer>(config);
-    ptr->StartCapture();
+    ptr->Start();
     return ptr;
 }
 
 RtspCapturer::RtspCapturer(VideoCaptureConfig config)
-    : config_(config),
+    : VideoCapturer(HideLogin(config.camera), kRetryInterval),
+      config_(config),
       width_(0),
       height_(0),
       fps_(0),
@@ -66,39 +69,33 @@ RtspCapturer::RtspCapturer(VideoCaptureConfig config)
       has_first_keyframe_(false),
       stream_index_(-1),
       fmt_ctx_(nullptr),
-      packet_(av_packet_alloc()),
-      stopping_(false) {}
+      packet_(av_packet_alloc()) {}
 
 RtspCapturer::~RtspCapturer() {
-    stopping_ = true;
-    retry_cv_.notify_all();
-    worker_.reset();
+    Stop();
     decoder_.reset();
-    avformat_close_input(&fmt_ctx_);
     av_packet_free(&packet_);
 }
 
-bool RtspCapturer::Connect() {
-    if (!Open()) {
-        return false;
-    }
+void RtspCapturer::Open() {
+    OpenStream();
 
     AVStream *stream = fmt_ctx_->streams[stream_index_];
     const int width = stream->codecpar->width;
     const int height = stream->codecpar->height;
     if (width <= 0 || height <= 0) {
-        return FailToOpen("the stream did not report its resolution");
+        throw std::runtime_error("the stream did not report its resolution");
     }
     const uint32_t format = ToFourcc(stream->codecpar->codec_id);
     if (format == 0) {
-        return FailToOpen("the stream uses a codec other than H264, H265 or MJPEG");
+        throw std::runtime_error("the stream uses a codec other than H264, H265 or MJPEG");
     }
 
     const auto codec = v4l2_util::FourccToString(format);
     if (!decoder_) {
         decoder_ = CreateVideoDecoder({width, height, format, config_.hw_accel});
         if (!decoder_) {
-            return FailToOpen("no decoder for " + codec);
+            throw std::runtime_error("no decoder for " + codec);
         }
         const AVRational rate = av_guess_frame_rate(fmt_ctx_, stream, nullptr);
         const double fps = rate.num > 0 && rate.den > 0 ? av_q2d(rate) : 0;
@@ -114,26 +111,18 @@ bool RtspCapturer::Connect() {
         ERROR_PRINT("The RTSP stream changed from %s %dx%d to %s %dx%d; restart to follow it.",
                     v4l2_util::FourccToString(format_).c_str(), width_.load(), height_.load(),
                     codec.c_str(), width, height);
-        exit(EXIT_FAILURE);
-    } else {
-        // The decoder stays: the first packet is a keyframe.
-        INFO_PRINT("Reconnected to %s", HideLogin(config_.camera).c_str());
+        // Stops pi-webrtc the normal way, so all recordings are finished.
+        std::raise(SIGTERM);
+        wait_.For(std::chrono::minutes(1));
+        throw std::runtime_error("the stream changed");
     }
-    return true;
+    // Otherwise the decoder stays: the first packet is a keyframe.
 }
 
-bool RtspCapturer::FailToOpen(const std::string &reason) {
-    if (!stopping_ && failed_opens_.Add()) {
-        WARN_PRINT("Could not open %s: %s; retrying every second.",
-                   HideLogin(config_.camera).c_str(), reason.c_str());
-    }
-    return false;
-}
-
-bool RtspCapturer::Open() {
+void RtspCapturer::OpenStream() {
     fmt_ctx_ = avformat_alloc_context();
     if (!fmt_ctx_) {
-        return FailToOpen("out of memory");
+        throw std::runtime_error("out of memory");
     }
     fmt_ctx_->interrupt_callback.callback = &RtspCapturer::Interrupt;
     fmt_ctx_->interrupt_callback.opaque = this;
@@ -151,57 +140,39 @@ bool RtspCapturer::Open() {
     int ret = avformat_open_input(&fmt_ctx_, config_.camera.c_str(), nullptr, &options);
     av_dict_free(&options);
     if (ret < 0) {
-        return FailToOpen(ErrorString(ret));
+        throw std::runtime_error(ErrorString(ret));
     }
 
     if ((ret = avformat_find_stream_info(fmt_ctx_, nullptr)) < 0 ||
         (ret = av_find_best_stream(fmt_ctx_, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0)) < 0) {
-        return FailToOpen("no video stream (" + ErrorString(ret) + ")");
+        throw std::runtime_error("no video stream (" + ErrorString(ret) + ")");
     }
     stream_index_ = ret;
-
-    return true;
 }
 
-void RtspCapturer::CloseAndWait() {
+void RtspCapturer::Close() {
     avformat_close_input(&fmt_ctx_);
     has_first_keyframe_ = false;
-    std::unique_lock<std::mutex> lock(retry_mtx_);
-    retry_cv_.wait_for(lock, kRetryInterval, [this]() {
-        return stopping_.load();
-    });
 }
 
 int RtspCapturer::Interrupt(void *opaque) {
-    return static_cast<RtspCapturer *>(opaque)->stopping_.load() ? 1 : 0;
+    return static_cast<RtspCapturer *>(opaque)->wait_.stopped() ? 1 : 0;
 }
 
-void RtspCapturer::ReadPacket() {
-    if (stopping_) {
-        return;
-    }
-    if (!fmt_ctx_ && !Connect()) {
-        CloseAndWait();
-        return;
-    }
-
+bool RtspCapturer::Capture() {
     int ret = av_read_frame(fmt_ctx_, packet_);
     if (ret < 0) {
-        if (!stopping_) {
-            WARN_PRINT("Lost the RTSP stream (%s); reconnecting.", ErrorString(ret).c_str());
-        }
-        CloseAndWait();
-        return;
+        return Lost(ErrorString(ret));
     }
     if (packet_->stream_index != stream_index_) {
         av_packet_unref(packet_);
-        return;
+        return true;
     }
 
     bool keyframe = packet_->flags & AV_PKT_FLAG_KEY;
     if (!has_first_keyframe_ && !keyframe) {
         av_packet_unref(packet_);
-        return;
+        return true;
     }
 
     timeval timestamp = ToTimeval(latency::NowUs() * 1000);
@@ -231,6 +202,7 @@ void RtspCapturer::ReadPacket() {
 
     OnFrame(frame_buffer, timestamp);
     av_packet_unref(packet_);
+    return true;
 }
 
 void RtspCapturer::OnFrame(V4L2FrameBufferRef frame_buffer, timeval timestamp) {
@@ -253,12 +225,4 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> RtspCapturer::GetI420Frame(in
 Subscription RtspCapturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
                                      int stream_idx) {
     return frames_.Subscribe(std::move(callback));
-}
-
-void RtspCapturer::StartCapture() {
-    INFO_PRINT("Connecting to RTSP camera %s", HideLogin(config_.camera).c_str());
-    worker_ = std::make_unique<Worker>("RTSP Capturer", [this]() {
-        ReadPacket();
-    });
-    worker_->Run();
 }

@@ -22,8 +22,15 @@ class FrameStream {
         return subject_.Subscribe(std::move(callback));
     }
 
+    // Call it before the memory of the last frame goes away.
+    void Clear() {
+        std::scoped_lock lock(convert_mutex_, mutex_);
+        latest_ = nullptr;
+    }
+
     // Null before the first frame.
     webrtc::scoped_refptr<webrtc::I420BufferInterface> GetI420Frame() {
+        std::lock_guard<std::mutex> convert_lock(convert_mutex_);
         // Publish() may replace latest_ during the conversion.
         V4L2FrameBufferRef frame_buffer;
         {
@@ -34,7 +41,8 @@ class FrameStream {
     }
 
   private:
-    std::mutex mutex_; // guards latest_
+    std::mutex convert_mutex_; // held while a frame is converted
+    std::mutex mutex_;         // guards latest_
     V4L2FrameBufferRef latest_;
     Subject<V4L2FrameBufferRef> subject_;
 };

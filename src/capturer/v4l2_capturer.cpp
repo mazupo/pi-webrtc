@@ -2,6 +2,7 @@
 
 // Linux
 #include <errno.h>
+#include <fcntl.h>
 #include <linux/videodev2.h>
 #include <string.h>
 #include <sys/select.h>
@@ -57,13 +58,12 @@ const char *JpegProblem(V4L2Buffer &buffer, uint32_t capacity) {
 
 std::shared_ptr<V4L2Capturer> V4L2Capturer::Create(VideoCaptureConfig config) {
     auto ptr = std::make_shared<V4L2Capturer>(config);
-    ptr->Initialize();
-    ptr->StartCapture();
+    ptr->Start();
     return ptr;
 }
 
 V4L2Capturer::V4L2Capturer(VideoCaptureConfig config)
-    : camera_id_(config.camera_id),
+    : VideoCapturer("/dev/video" + std::to_string(config.camera_id)),
       fd_(-1),
       fps_(config.fps),
       width_(config.width),
@@ -72,36 +72,30 @@ V4L2Capturer::V4L2Capturer(VideoCaptureConfig config)
       hw_accel_(config.hw_accel),
       has_first_keyframe_(false),
       dequeue_failures_(0),
+      requested_format_(config.format),
       format_(config.format) {}
 
 V4L2Capturer::~V4L2Capturer() {
-    worker_.reset();
+    Stop();
     decoder_.reset();
-    v4l2_util::StreamOff(fd_, capture_.type);
-    v4l2_util::DeallocateBuffer(fd_, &capture_);
-    v4l2_util::CloseDevice(fd_);
 }
 
-void V4L2Capturer::Initialize() {
-    if (IsCompressedFormat()) {
+void V4L2Capturer::Open() {
+    fd_ = open(name_.c_str(), O_RDWR);
+    if (fd_ < 0) {
+        throw std::runtime_error(strerror(errno));
+    }
+    format_ = requested_format_;
+    if (IsCompressedFormat() && !decoder_) {
         decoder_ = CreateVideoDecoder({width_, height_, format_, hw_accel_});
         if (!decoder_) {
-            ERROR_PRINT("Unable to create a decoder for the %s camera input.",
-                        v4l2_util::FourccToString(format_).c_str());
-            exit(EXIT_FAILURE);
+            throw std::runtime_error("no decoder for " + v4l2_util::FourccToString(format_));
         }
     }
 
-    std::string devicePath = "/dev/video" + std::to_string(camera_id_);
-    fd_ = v4l2_util::OpenDevice(devicePath.c_str());
-    if (fd_ < 0) {
-        ERROR_PRINT("Unable to open camera device: %s", devicePath.c_str());
-        exit(EXIT_FAILURE);
-    }
-
+    capture_ = {};
     if (!v4l2_util::InitBuffer(fd_, &capture_, V4L2_BUF_TYPE_VIDEO_CAPTURE, V4L2_MEMORY_MMAP)) {
-        ERROR_PRINT("Could not setup v4l2 capture buffer");
-        exit(EXIT_FAILURE);
+        throw std::runtime_error("could not set up the capture buffer");
     }
 
     if (format_ == V4L2_PIX_FMT_H264) {
@@ -123,11 +117,40 @@ void V4L2Capturer::Initialize() {
     if (!v4l2_util::SetFormat(fd_, &capture_, width_, height_, format_)) {
         ERROR_PRINT("Unable to set the resolution: %dx%d", width_, height_);
     }
+    if (decoder_ && format_ != requested_format_) {
+        throw std::runtime_error("the camera does not send " +
+                                 v4l2_util::FourccToString(requested_format_));
+    }
 
     if (format_ == V4L2_PIX_FMT_H264 &&
         !SetControls(V4L2_CID_MPEG_VIDEO_BITRATE, 10 * 1024 * 1024)) {
         WARN_PRINT("Unable to set video bitrate");
     }
+
+    if (!v4l2_util::AllocateBuffer(fd_, &capture_, kBufferCount) ||
+        !v4l2_util::QueueBuffers(fd_, &capture_) || !v4l2_util::StreamOn(fd_, capture_.type)) {
+        throw std::runtime_error("could not start the stream");
+    }
+    raw_frames_ = std::make_shared<bool>();
+    has_first_keyframe_ = false;
+    dequeue_failures_ = 0;
+}
+
+// Soon after a loss, or the camera gets another number when it comes back.
+void V4L2Capturer::Close() {
+    if (fd_ < 0) {
+        return;
+    }
+    frames_.Clear();
+    // At most kLastFrames, until nobody reads a raw frame.
+    const std::weak_ptr<void> in_use = std::exchange(raw_frames_, nullptr);
+    for (int i = 0; i < 50 && !in_use.expired(); i++) {
+        wait_.For(kLastFrames / 50);
+    }
+    v4l2_util::StreamOff(fd_, capture_.type);
+    v4l2_util::DeallocateBuffer(fd_, &capture_);
+    v4l2_util::CloseDevice(fd_);
+    fd_ = -1;
 }
 
 int V4L2Capturer::fps() const { return fps_; }
@@ -140,7 +163,7 @@ bool V4L2Capturer::IsCompressedFormat() const {
     return format_ == V4L2_PIX_FMT_MJPEG || format_ == V4L2_PIX_FMT_H264;
 }
 
-void V4L2Capturer::CaptureImage() {
+bool V4L2Capturer::Capture() {
     fd_set fds;
     FD_ZERO(&fds);
     FD_SET(fd_, &fds);
@@ -149,14 +172,10 @@ void V4L2Capturer::CaptureImage() {
     tv.tv_usec = 200000;
     int r = select(fd_ + 1, &fds, NULL, NULL, &tv);
     if (r == -1) {
-        if (errno == EINTR) {
-            return;
-        }
-        ERROR_PRINT("select failed: %s", strerror(errno));
-        exit(EXIT_FAILURE);
+        return errno == EINTR || Lost(strerror(errno));
     } else if (r == 0) { // timeout
         DEBUG_PRINT("capture timeout");
-        return;
+        return true;
     }
 
     v4l2_buffer buf = {};
@@ -165,10 +184,9 @@ void V4L2Capturer::CaptureImage() {
 
     if (!v4l2_util::DequeueBuffer(fd_, &buf)) {
         if (errno == ENODEV || ++dequeue_failures_ >= kMaxDequeueFailures) {
-            ERROR_PRINT("Camera /dev/video%d stopped giving frames. Exiting.", camera_id_);
-            exit(EXIT_FAILURE);
+            return Lost(strerror(errno));
         }
-        return;
+        return true;
     }
     dequeue_failures_ = 0;
 
@@ -176,11 +194,11 @@ void V4L2Capturer::CaptureImage() {
     if (format_ == V4L2_PIX_FMT_MJPEG) {
         if (auto problem = JpegProblem(buffer, capture_.buffers[buf.index].length)) {
             if (int dropped = dropped_frames_.Add()) {
-                WARN_PRINT("Dropped %d MJPEG frames from /dev/video%d. The last one: %s.", dropped,
-                           camera_id_, problem);
+                WARN_PRINT("Dropped %d MJPEG frames from %s. The last one: %s.", dropped,
+                           name_.c_str(), problem);
             }
             v4l2_util::QueueBuffer(fd_, &buf);
-            return;
+            return true;
         }
     }
     auto frame_buffer = V4L2FrameBuffer::Create(width_, height_, buffer);
@@ -194,7 +212,7 @@ void V4L2Capturer::CaptureImage() {
         }
         if (!has_first_keyframe_) {
             v4l2_util::QueueBuffer(fd_, &buf);
-            return;
+            return true;
         }
     }
 
@@ -206,10 +224,12 @@ void V4L2Capturer::CaptureImage() {
                 frames_.Publish(decoded_buffer);
             });
     } else {
+        frame_buffer->SetToken(raw_frames_);
         frames_.Publish(frame_buffer);
     }
 
     v4l2_util::QueueBuffer(fd_, &buf);
+    return true;
 }
 
 bool V4L2Capturer::SetControls(int key, double value) {
@@ -223,18 +243,4 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> V4L2Capturer::GetI420Frame(in
 Subscription V4L2Capturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
                                      int stream_idx) {
     return frames_.Subscribe(std::move(callback));
-}
-
-void V4L2Capturer::StartCapture() {
-    if (!v4l2_util::AllocateBuffer(fd_, &capture_, kBufferCount) ||
-        !v4l2_util::QueueBuffers(fd_, &capture_)) {
-        exit(0);
-    }
-
-    v4l2_util::StreamOn(fd_, capture_.type);
-
-    worker_ = std::make_unique<Worker>("V4L2 Capturer", [this]() {
-        CaptureImage();
-    });
-    worker_->Run();
 }

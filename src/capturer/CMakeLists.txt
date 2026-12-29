@@ -3,6 +3,7 @@ project(capturer)
 find_package(PkgConfig REQUIRED)
 
 set(CAPTURE_FILES
+    video_capturer.cpp
     rtsp_capturer.cpp
     v4l2_capturer.cpp
     pa_capturer.cpp

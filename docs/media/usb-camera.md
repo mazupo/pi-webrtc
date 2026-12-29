@@ -42,7 +42,7 @@ Always set `--v4l2-format`. Most USB cameras do not support the default, `i420`.
 
 ## If the camera is unplugged
 
-pi-webrtc exits when the camera disappears. Run it as a [service](../deployment/run-as-service.md) with `Restart=always`. systemd keeps starting it again, so the stream comes back when you plug the camera in.
+pi-webrtc keeps running, and tries to open the camera again every 5 seconds. The stream comes back when you plug the camera in.
 
 ## Other V4L2 devices
 

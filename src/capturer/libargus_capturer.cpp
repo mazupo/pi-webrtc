@@ -1,7 +1,9 @@
 #include "libargus_capturer.h"
 
 #include <cstdlib>
+#include <mutex>
 #include <string>
+#include <thread>
 
 #include "common/latency_tracer.h"
 #include "common/logging.h"
@@ -9,13 +11,24 @@
 namespace {
 
 constexpr uint64_t kAcquireBufferTimeoutNs = 3'000'000'000;
+// Acquiring a frame may fail once, e.g. while the sensor starts.
+constexpr int kMaxFailures = 2;
+
+std::mutex open_mutex; // cameras open one at a time
+
+// Argus has one provider per process, so all cameras share it.
+std::shared_ptr<Argus::UniqueObj<Argus::CameraProvider>> SharedCameraProvider() {
+    static std::weak_ptr<Argus::UniqueObj<Argus::CameraProvider>> shared;
+    auto provider = shared.lock();
+    if (!provider) {
+        provider = std::make_shared<Argus::UniqueObj<Argus::CameraProvider>>(
+            Argus::CameraProvider::create());
+        shared = provider;
+    }
+    return provider;
+}
 
 EGLDisplay GetEglDisplay() {
-    if (const char *x11 = getenv("DISPLAY"); x11 && *x11) {
-        INFO_PRINT("Ignoring DISPLAY=%s; capturing on the Tegra device display.", x11);
-        unsetenv("DISPLAY");
-    }
-
     EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (dpy == EGL_NO_DISPLAY) {
         ERROR_PRINT("Cannot get an EGL display for the buffer stream");
@@ -35,33 +48,19 @@ EGLDisplay GetEglDisplay() {
 
 std::shared_ptr<LibargusCapturer> LibargusCapturer::Create(VideoCaptureConfig config) {
     auto ptr = std::make_shared<LibargusCapturer>(config);
-    ptr->Initialize();
-    ptr->StartCapture();
+    ptr->Start();
     return ptr;
 }
 
 LibargusCapturer::LibargusCapturer(VideoCaptureConfig config)
-    : num_streams_(config.num_streams),
-      config_(config) {}
-
-LibargusCapturer::~LibargusCapturer() {
-    if (icapture_session_) {
-        icapture_session_->stopRepeat();
-        icapture_session_->waitForIdle();
+    : VideoCapturer(config.camera),
+      num_streams_(config.num_streams),
+      config_(config) {
+    // Not in Open(), which runs on a thread of its own.
+    if (const char *x11 = getenv("DISPLAY"); x11 && *x11) {
+        INFO_PRINT("Ignoring DISPLAY=%s; capturing on the Tegra device display.", x11);
+        unsetenv("DISPLAY");
     }
-
-    stream_handlers_.clear();
-
-    for (int i = 0; i < num_streams_; i++) {
-        output_streams_[i].reset();
-    }
-
-    capture_session_.reset();
-    camera_provider_.reset();
-}
-
-void LibargusCapturer::Initialize() {
-    output_streams_.resize(num_streams_);
 
     stream_handlers_.emplace_back(
         std::make_unique<StreamHandler>(0, Argus::Size2D<uint32_t>(config_.width, config_.height)));
@@ -70,38 +69,77 @@ void LibargusCapturer::Initialize() {
         stream_handlers_.emplace_back(std::make_unique<StreamHandler>(
             1, Argus::Size2D<uint32_t>(config_.sub_width, config_.sub_height)));
     }
+}
 
-    camera_provider_.reset(Argus::CameraProvider::create());
-    if (!camera_provider_) {
-        throw std::runtime_error("Failed to create CameraProvider");
+LibargusCapturer::~LibargusCapturer() { Stop(); }
+
+// The frames come on the threads of the stream handlers.
+bool LibargusCapturer::Capture() {
+    wait_.For(std::chrono::seconds(1));
+    for (const auto &handler : stream_handlers_) {
+        if (handler->failures() >= kMaxFailures) {
+            return Lost("it gives no frames");
+        }
     }
+    return true;
+}
 
+void LibargusCapturer::Open() {
+    std::lock_guard<std::mutex> lock(open_mutex);
+    camera_provider_ = SharedCameraProvider();
     InitStreams();
+
+    for (auto &handler : stream_handlers_) {
+        handler->StartCapture();
+    }
+    if (icapture_session_->repeat(request_.get()) != Argus::STATUS_OK) {
+        throw std::runtime_error("failed to start repeat");
+    }
+}
+
+void LibargusCapturer::Close() {
+    if (icapture_session_) {
+        icapture_session_->stopRepeat();
+        icapture_session_->waitForIdle(kAcquireBufferTimeoutNs);
+        icapture_session_ = nullptr;
+    }
+    for (auto &handler : stream_handlers_) {
+        handler->StopCapture();
+    }
+    wait_.For(kLastFrames);
+    for (auto &handler : stream_handlers_) {
+        handler->ReleaseBuffers();
+    }
+    output_streams_.clear();
+    request_.reset();
+    capture_session_.reset();
+    std::lock_guard<std::mutex> lock(open_mutex);
+    camera_provider_.reset();
 }
 
 void LibargusCapturer::InitStreams() {
-    auto icamera_provider = Argus::interface_cast<Argus::ICameraProvider>(camera_provider_);
+    auto icamera_provider = Argus::interface_cast<Argus::ICameraProvider>(*camera_provider_);
     if (!icamera_provider) {
-        throw std::runtime_error("Failed to create CameraProvider");
+        throw std::runtime_error("failed to create CameraProvider");
     }
     INFO_PRINT("Argus Version: %s", icamera_provider->getVersion().c_str());
 
     std::vector<Argus::CameraDevice *> camera_devices;
     if (icamera_provider->getCameraDevices(&camera_devices) != Argus::STATUS_OK ||
         camera_devices.empty()) {
-        throw std::runtime_error("No cameras available");
+        throw std::runtime_error("no cameras available");
     }
     if (camera_devices.size() <= static_cast<size_t>(config_.camera_id)) {
-        throw std::runtime_error("Camera device " + std::to_string(config_.camera_id) +
+        throw std::runtime_error("camera device " + std::to_string(config_.camera_id) +
                                  " requested but only " + std::to_string(camera_devices.size()) +
-                                 " available.");
+                                 " available");
     }
 
     camera_device_ = camera_devices[config_.camera_id];
     capture_session_.reset(icamera_provider->createCaptureSession(camera_device_));
     icapture_session_ = Argus::interface_cast<Argus::ICaptureSession>(capture_session_);
     if (!icapture_session_) {
-        throw std::runtime_error("Failed to get ICaptureSession");
+        throw std::runtime_error("failed to get ICaptureSession");
     }
 
     Argus::UniqueObj<Argus::OutputStreamSettings> stream_settings(
@@ -109,19 +147,20 @@ void LibargusCapturer::InitStreams() {
     auto istream_settings =
         Argus::interface_cast<Argus::IBufferOutputStreamSettings>(stream_settings);
     if (!istream_settings) {
-        throw std::runtime_error("Failed to get IBufferOutputStreamSettings");
+        throw std::runtime_error("failed to get IBufferOutputStreamSettings");
     }
 
     istream_settings->setBufferType(Argus::BUFFER_TYPE_EGL_IMAGE);
     istream_settings->setMetadataEnable(true);
 
+    output_streams_.resize(num_streams_);
     for (int i = 0; i < num_streams_; i++) {
         output_streams_[i].reset(icapture_session_->createOutputStream(stream_settings.get()));
         if (!output_streams_[i]) {
-            throw std::runtime_error("Failed to create Argus buffer output stream");
+            throw std::runtime_error("failed to create Argus buffer output stream");
         }
         if (!stream_handlers_[i]->PrepareBuffers(output_streams_[i].get())) {
-            throw std::runtime_error("Failed to prepare capture buffers");
+            throw std::runtime_error("failed to prepare capture buffers");
         }
     }
 
@@ -132,7 +171,7 @@ void LibargusCapturer::InitStreams() {
         auto irequest_stream_settings = Argus::interface_cast<Argus::IStreamSettings>(
             irequest->getStreamSettings(output_streams_[i].get()));
         if (!irequest_stream_settings) {
-            throw std::runtime_error("Failed to get IStreamSettings");
+            throw std::runtime_error("failed to get IStreamSettings");
         }
         irequest_stream_settings->setPostProcessingEnable(true);
     }
@@ -145,7 +184,7 @@ void LibargusCapturer::InitStreams() {
     auto isource_settings =
         Argus::interface_cast<Argus::ISourceSettings>(irequest->getSourceSettings());
     if (!isource_settings) {
-        throw std::runtime_error("Failed to get ISourceSettings");
+        throw std::runtime_error("failed to get ISourceSettings");
     }
     auto mode = FindBestSensorMode(config_.width, config_.height, config_.fps);
     if (!mode) {
@@ -246,8 +285,13 @@ void StreamHandler::CaptureImage() {
     Argus::Status status = Argus::STATUS_OK;
     Argus::Buffer *buffer = i_buffer_stream_->acquireBuffer(kAcquireBufferTimeoutNs, &status);
     if (status != Argus::STATUS_OK || !buffer) {
+        failures_++;
+        if (status != Argus::STATUS_TIMEOUT) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
         return;
     }
+    failures_ = 0;
 
     auto ibuffer = Argus::interface_cast<Argus::IBuffer>(buffer);
     if (!ibuffer) {
@@ -284,6 +328,7 @@ void StreamHandler::CaptureImage() {
 }
 
 void StreamHandler::StartCapture() {
+    failures_ = 0;
     INFO_PRINT("stream %d initialized: %dx%d (zero-copy, %d buffers)", stream_idx_, width(),
                height(), kBufferCount);
 
@@ -307,12 +352,18 @@ void StreamHandler::ReleaseBuffers() {
 }
 
 StreamHandler::~StreamHandler() {
+    StopCapture();
+    ReleaseBuffers();
+}
+
+void StreamHandler::StopCapture() {
     if (i_buffer_stream_) {
         // Unblocks a worker parked in acquireBuffer().
         i_buffer_stream_->endOfStream();
     }
     worker_.reset();
-    ReleaseBuffers();
+    frames_.Clear();
+    i_buffer_stream_ = nullptr;
 }
 
 int LibargusCapturer::fps() const { return config_.fps; }
@@ -327,16 +378,6 @@ int LibargusCapturer::height(int stream_idx) const { return StreamAt(stream_idx)
 
 webrtc::scoped_refptr<webrtc::I420BufferInterface> LibargusCapturer::GetI420Frame(int stream_idx) {
     return StreamAt(stream_idx).GetI420Frame();
-}
-
-void LibargusCapturer::StartCapture() {
-    for (auto &handler : stream_handlers_) {
-        handler->StartCapture();
-    }
-
-    if (icapture_session_->repeat(request_.get()) != Argus::STATUS_OK) {
-        throw std::runtime_error("Failed to start repeat");
-    }
 }
 
 Subscription LibargusCapturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,

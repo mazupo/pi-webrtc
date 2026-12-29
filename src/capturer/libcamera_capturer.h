@@ -50,9 +50,10 @@ class LibcameraCapturer : public VideoCapturer {
     int fps_;
     int rotation_;
     uint32_t format_;
+    CameraControls requested_controls_;
     std::mutex control_mutex_; // guards controls_ and is_controls_updated_
     bool is_controls_updated_;
-    std::atomic<bool> stopping_;
+    std::atomic<bool> capturing_; // from the first request until the camera is lost or closed
 
     std::shared_ptr<libcamera::CameraManager> cm_;
     std::shared_ptr<libcamera::Camera> camera_;
@@ -68,12 +69,15 @@ class LibcameraCapturer : public VideoCapturer {
     const StreamState &StreamAt(int stream_idx) const;
     StreamState &StreamAt(int stream_idx);
 
+    void Open() override;
+    bool Capture() override;
+    void Close() override;
     void InitCamera();
-    void InitControls(const CameraControls &requested);
+    void InitControls();
     void AllocateBuffer();
     bool AllocateHeapBuffers(StreamState &stream, unsigned int frame_size);
     void AllocateIspBuffers(StreamState &stream);
-    void StartCapture() override;
+    void StartCamera();
     void RequestComplete(libcamera::Request *request);
 };
 
