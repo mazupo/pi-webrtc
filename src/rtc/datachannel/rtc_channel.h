@@ -75,8 +75,8 @@ webrtc::DataChannelInit RoleInit(ChannelRole role);
 inline constexpr size_t kStreamChunkSize = 14 * 1024;
 
 // What every data channel shares: framing, stream writing, and sending through the peer's
-// scheduler, which never blocks the caller. Requests go to `on_request`, other packets to
-// OnPacket().
+// scheduler, which never blocks the caller. Requests and deliveries go to `on_request`,
+// other packets to OnPacket().
 class RtcChannel : public webrtc::DataChannelObserver,
                    public SendSink {
   public:
@@ -119,16 +119,21 @@ class RtcChannel : public webrtc::DataChannelObserver,
     void OnMessage(const webrtc::DataBuffer &buffer) override;
     void OnBufferedAmountChange(uint64_t sent_data_size) override;
 
-  protected:
+    // Skips the scheduler, where file data may hold it up.
+    void SendNow(const protocol::Packet &packet, const std::string &to);
+
     // Ignores it by default.
     virtual void OnPacket(const protocol::Packet &packet, const std::string &remote_id);
 
+  protected:
     webrtc::scoped_refptr<webrtc::DataChannelInterface> data_channel;
 
   private:
     // SendSink
     void Write(const std::string &bytes) final;
     void SetState(webrtc::DataChannelInterface::DataState state);
+    // Ready for the wire, or empty if it cannot go.
+    std::string Frame(const protocol::Packet &packet, const std::string &to);
     void Enqueue(const protocol::Packet &packet, SendPriority priority, const std::string &to,
                  const std::string &stream_id = "");
     std::string SendStreamHeader(const std::string &request_id, const std::string &mime_type,

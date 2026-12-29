@@ -154,6 +154,11 @@ void RtcPeer::Terminate() {
     }
     if (peer_connection_) {
         peer_connection_->Close();
+        if (backend_ == SignalingBackend::Mqtt) {
+            peer_connection_->signaling_thread()->BlockingCall([this]() {
+                delivery_inbox_->Leave(id_);
+            });
+        }
         peer_connection_ = nullptr;
     }
     on_local_sdp_fn_ = nullptr;
@@ -206,6 +211,8 @@ SignalingBackend RtcPeer::backend() const { return backend_; }
 
 void RtcPeer::SetRequestSink(RequestSink *sink) { request_sink_ = sink; }
 
+void RtcPeer::SetDeliveryInbox(DeliveryInbox *inbox) { delivery_inbox_ = inbox; }
+
 void RtcPeer::AnswerThrough(webrtc::scoped_refptr<RtcPeer> peer) { answer_peer_ = std::move(peer); }
 
 void RtcPeer::SetAsker(const std::string &asker) {
@@ -217,6 +224,9 @@ void RtcPeer::SetAsker(const std::string &asker) {
         auto previous = audience_->SetController(asker);
         if (previous == asker) {
             return;
+        }
+        if (!previous.empty()) {
+            delivery_inbox_->Forget(previous);
         }
         // Nobody waits for them any more.
         if (auto channel = AnswerChannel()) {
@@ -331,13 +341,13 @@ RtcPeer::AddChannel(ChannelRole role, webrtc::scoped_refptr<webrtc::DataChannelI
         }
     })();
 
-    // Requests come only on _reliable.
-    RtcChannel::RequestFunc on_request;
-    if (role == ChannelRole::Reliable) {
-        on_request = [this](const protocol::Packet &packet, const std::string &remote_id) {
+    auto on_request = [this, role](const protocol::Packet &packet, const std::string &remote_id) {
+        if (packet.has_delivery()) {
+            HandleDelivery(packet.delivery(), remote_id);
+        } else if (role == ChannelRole::Reliable) {
             HandleRequest(packet, remote_id);
-        };
-    }
+        }
+    };
 
     std::shared_ptr<RtcChannel> channel;
     switch (role) {
@@ -392,10 +402,41 @@ void RtcPeer::HandleRequest(const protocol::Packet &packet, const std::string &r
     request_sink_->OnRequest(request, Answer(AnswerChannel(), packet.request_id(), remote_id));
 }
 
+void RtcPeer::HandleDelivery(const protocol::Delivery &delivery, const std::string &remote_id) {
+    // No controller yet: the client sends it again.
+    if (remote_id.empty()) {
+        return;
+    }
+    // May come late from the last controller.
+    if (backend_ == SignalingBackend::Cloudflare && delivery.viewer() != remote_id) {
+        DEBUG_PRINT("Dropped a packet: its sender no longer controls the device.");
+        return;
+    }
+
+    // An MQTT client keeps its session over a reconnect.
+    auto taken = delivery_inbox_->Take(delivery, is_sfu_peer() ? remote_id : "", id_);
+    if (taken.confirm) {
+        if (auto channel = AnswerPeer().GetChannel(ChannelRole::Lossy)) {
+            protocol::Packet reply;
+            *reply.mutable_confirm() = std::move(*taken.confirm);
+            channel->SendNow(reply, remote_id);
+        }
+    }
+    auto ipc = GetChannel(ChannelRole::Lossy);
+    for (const auto &ready : taken.ready) {
+        if (ready.has_request()) {
+            HandleRequest(ready, remote_id);
+        } else if (ipc) {
+            ipc->OnPacket(ready, remote_id);
+        }
+    }
+}
+
+const RtcPeer &RtcPeer::AnswerPeer() const { return answer_peer_ ? *answer_peer_ : *this; }
+
 std::shared_ptr<RtcChannel> RtcPeer::AnswerChannel() const {
-    const RtcPeer *peer = answer_peer_ ? answer_peer_.get() : this;
-    return peer->GetChannel(backend_ == SignalingBackend::Cloudflare ? ChannelRole::Reply
-                                                                     : ChannelRole::Reliable);
+    return AnswerPeer().GetChannel(
+        backend_ == SignalingBackend::Cloudflare ? ChannelRole::Reply : ChannelRole::Reliable);
 }
 
 std::shared_ptr<RtcChannel> RtcPeer::GetChannel(ChannelRole role) const {

@@ -17,6 +17,7 @@
 
 #include "common/logging.h"
 #include "ipc/unix_socket_server.h"
+#include "rtc/datachannel/delivery_inbox.h"
 #include "rtc/datachannel/ipc_channel.h"
 #include "rtc/datachannel/request_sink.h"
 #include "rtc/datachannel/rtc_channel.h"
@@ -133,6 +134,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     SignalingBackend backend() const;
     // Set before any channel opens. Gets every request but disconnect.
     void SetRequestSink(RequestSink *sink);
+    void SetDeliveryInbox(DeliveryInbox *inbox);
     // Answers on `peer`'s channels: LiveKit gets requests on one connection and answers on the
     // other.
     void AnswerThrough(webrtc::scoped_refptr<RtcPeer> peer);
@@ -190,6 +192,8 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
                                            webrtc::scoped_refptr<webrtc::DataChannelInterface> dc);
     void TerminateChannels();
     void HandleRequest(const protocol::Packet &packet, const std::string &remote_id);
+    void HandleDelivery(const protocol::Delivery &delivery, const std::string &remote_id);
+    const RtcPeer &AnswerPeer() const;
     std::shared_ptr<RtcChannel> AnswerChannel() const;
 
     struct PendingIceCandidate {
@@ -238,6 +242,7 @@ class RtcPeer : public webrtc::PeerConnectionObserver,
     std::map<ChannelRole, std::shared_ptr<RtcChannel>> channels_;
     std::shared_ptr<SendScheduler> scheduler_ = std::make_shared<SendScheduler>();
     RequestSink *request_sink_ = nullptr;
+    DeliveryInbox *delivery_inbox_ = nullptr;
     webrtc::scoped_refptr<RtcPeer> answer_peer_;
     // While not sending, the track of each sender.
     std::vector<std::pair<webrtc::scoped_refptr<webrtc::RtpSenderInterface>,

@@ -17,6 +17,7 @@ class StreamAssembler {
   private:
     struct Assembly {
         std::string buffer;
+        size_t total_length = 0;
         size_t received = 0;
         std::chrono::steady_clock::time_point received_at;
     };

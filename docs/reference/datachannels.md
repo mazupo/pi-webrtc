@@ -26,6 +26,10 @@ Only the client that sent a command gets the answer:
 
 Commands go first. IPC messages keep their order. Snapshots and files go last, and several of them take turns. So a large file never blocks a command.
 
+## After a network drop
+
+Old gamepad input and live values are dropped, so control is back at once. client-sdk-js sends commands and other messages again, and the device runs each one once, in order.
+
 ## Commands
 
 The messages are Protocol Buffers, defined in [packet.proto](https://github.com/mazupo/protocol/blob/main/protos/packet.proto). [client-sdk-js](https://github.com/mazupo/client-sdk-js) wraps them in methods, so most apps never build them by hand.

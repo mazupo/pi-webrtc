@@ -33,7 +33,6 @@ class IpcChannel : public RtcChannel {
                std::shared_ptr<EndpointRegistry> endpoints, RequestFunc on_request = nullptr);
     ~IpcChannel() override;
 
-  protected:
     void OnPacket(const protocol::Packet &packet, const std::string &remote_id) override;
 
   private:

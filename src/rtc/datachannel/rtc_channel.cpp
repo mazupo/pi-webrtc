@@ -117,12 +117,12 @@ void RtcChannel::OnMessage(const webrtc::DataBuffer &buffer) {
     DEBUG_PRINT("(%s) Received packet body case: %d", label_.c_str(),
                 static_cast<int>(packet.body_case()));
 
-    if (!packet.has_request()) {
+    if (!packet.has_request() && !packet.has_delivery()) {
         OnPacket(packet, remote_id);
     } else if (on_request_) {
         on_request_(packet, remote_id);
     } else {
-        DEBUG_PRINT("(%s) Ignoring a request: this channel takes none", label_.c_str());
+        DEBUG_PRINT("(%s) Ignoring a request or delivery: this channel takes none", label_.c_str());
     }
 }
 
@@ -137,15 +137,25 @@ void RtcChannel::Send(const protocol::Packet &packet, const std::string &to) {
     Enqueue(packet, priority, to);
 }
 
-void RtcChannel::Enqueue(const protocol::Packet &packet, SendPriority priority,
-                         const std::string &to, const std::string &stream_id) {
+void RtcChannel::SendNow(const protocol::Packet &packet, const std::string &to) {
+    auto framed = Frame(packet, to);
+    if (!framed.empty() && IsOpen()) {
+        Write(framed);
+    }
+}
+
+std::string RtcChannel::Frame(const protocol::Packet &packet, const std::string &to) {
     std::string buf;
     if (!packet.SerializeToString(&buf)) {
         ERROR_PRINT("(%s) Failed to serialize outgoing packet", label_.c_str());
-        return;
+        return {};
     }
-    std::string framed =
-        framing_->Encode(reinterpret_cast<const uint8_t *>(buf.data()), buf.size(), to);
+    return framing_->Encode(reinterpret_cast<const uint8_t *>(buf.data()), buf.size(), to);
+}
+
+void RtcChannel::Enqueue(const protocol::Packet &packet, SendPriority priority,
+                         const std::string &to, const std::string &stream_id) {
+    auto framed = Frame(packet, to);
     if (framed.empty()) {
         return;
     }
