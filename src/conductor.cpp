@@ -48,6 +48,10 @@ Conductor::~Conductor() {
     if (endpoint_registry_) {
         endpoint_registry_->StopAll();
     }
+    // Its callback uses the factory.
+    if (adm_) {
+        adm_->SetCapturer(nullptr);
+    }
     audio_track_ = nullptr;
     video_track_ = nullptr;
     video_capture_source_ = nullptr;

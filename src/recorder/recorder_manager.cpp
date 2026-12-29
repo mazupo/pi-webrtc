@@ -459,6 +459,8 @@ void RecorderManager::Stop() {
 
 RecorderManager::~RecorderManager() {
     printf("~RecorderManager\n");
+    video_subscription_.reset();
+    audio_subscription_.reset();
     // Join the rotation thread first, so it cannot open a file after Stop().
     {
         std::lock_guard<std::mutex> lock(rotation_mtx_);
@@ -469,8 +471,6 @@ RecorderManager::~RecorderManager() {
         rotation_thread_.join();
     }
     Stop();
-    video_recorder.reset();
-    audio_recorder.reset();
 }
 
 std::string RecorderManager::current_filepath() const {
@@ -481,14 +481,13 @@ std::string RecorderManager::current_filepath() const {
 bool RecorderManager::is_recording() const { return is_recording_.load(); }
 
 void RecorderManager::MakePreviewImage(std::string path) {
-    // Capture video_src_ by value (shared_ptr copy) so the thread holds its own
-    // reference, preventing use-after-free if RecorderManager is destroyed
-    // before the 3-second delay completes.
-    auto video_src = video_src_;
+    // Weak, so the camera can stop meanwhile.
+    std::weak_ptr<FrameSource> weak_src = video_src_;
     auto record_stream_idx = config.stream_idx;
     auto jpeg_quality = config.jpeg_quality;
-    std::thread([video_src, path, record_stream_idx, jpeg_quality]() {
+    std::thread([weak_src, path, record_stream_idx, jpeg_quality]() {
         std::this_thread::sleep_for(std::chrono::seconds(3));
+        auto video_src = weak_src.lock();
         if (!video_src) {
             return;
         }
