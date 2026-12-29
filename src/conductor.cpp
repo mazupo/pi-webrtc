@@ -184,7 +184,9 @@ void Conductor::AddTracks(webrtc::scoped_refptr<RtcPeer> peer) {
             if (args.encoder.max_bitrate > 0) {
                 parameters.encodings[0].max_bitrate_bps = args.encoder.max_bitrate * 1000;
             }
-            parameters.encodings[0].max_framerate = video_capture_source_->fps();
+            if (const int fps = video_capture_source_->fps(); fps > 0) {
+                parameters.encodings[0].max_framerate = fps;
+            }
             if (!args.encoder.scalability_mode.empty()) {
                 parameters.encodings[0].scalability_mode = args.encoder.scalability_mode;
             }

@@ -30,7 +30,7 @@ int main(int argc, char *argv[]) {
                               .hw_accel = false};
 
     auto capturer = V4L2Capturer::Create(config);
-    auto decoder = V4L2Decoder::Create({config.width, config.height, capturer->format(), true});
+    auto decoder = V4L2Decoder::Create({config.width, config.height, config.format, true});
 
     auto observer = capturer->Subscribe([&](V4L2FrameBufferRef frame_buffer) {
         printf("Camera buffer: %u\n", frame_buffer->size());

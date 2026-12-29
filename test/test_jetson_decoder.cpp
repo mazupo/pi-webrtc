@@ -30,7 +30,7 @@ int main(int argc, char *argv[]) {
                               .hw_accel = false};
 
     auto capturer = V4L2Capturer::Create(config);
-    auto decoder = JetsonDecoder::Create({config.width, config.height, capturer->format(), true});
+    auto decoder = JetsonDecoder::Create({config.width, config.height, config.format, true});
     if (!decoder) {
         fprintf(stderr, "Failed to create the jetson decoder\n");
         return 1;

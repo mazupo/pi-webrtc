@@ -42,7 +42,7 @@ Then watch it like any other camera. See [Getting Started](../getting-started/RE
 - It reads the stream over TCP.
 - It uses the video only. It ignores the audio of the RTSP stream. Use `--no-audio`, or a microphone on the device (see [Two-way audio](audio.md)).
 - The size and the frame rate come from the stream. `--width`, `--height` and `--fps` have no effect.
-- It waits for the stream when it starts, and it reconnects when the stream drops. It tries again every second.
+- It starts without the stream, and it reconnects when the stream drops. It tries again every second.
 - The first frame shows after the first keyframe.
 - If the stream comes back with a different size or codec, pi-webrtc exits. Run it as a [service](../deployment/run-as-service.md) with `Restart=always`, so it starts again.
 - RTSP input has no [sub-stream](../reference/configuration.md#sub-stream).
@@ -227,6 +227,6 @@ The samples whose names start with `source30` or `source4` read video files from
 | `Could not open rtsp://...: ...; retrying every second.` | pi-webrtc cannot reach the stream yet. Check the URL, the user, the password and the network. |
 | `Lost the RTSP stream (...); reconnecting.` | The stream stopped. pi-webrtc keeps trying. |
 | `The RTSP stream changed from ... to ...; restart to follow it.` | The size or the codec changed. pi-webrtc exits. Let systemd start it again. |
-| `The RTSP stream uses a codec other than H264, H265 or MJPEG.` | Change the codec in the camera settings. |
+| `Could not open ...: the stream uses a codec other than H264, H265 or MJPEG` | Change the codec in the camera settings. |
 | `No V4L2 hardware decoder at /dev/video10.` | Normal on a Pi 5. It decodes in software. |
 | `The H264 decoder has not found a frame to start from yet; it waits for the next IDR frame.` | On a Jetson. The stream has few IDR frames, so the first picture comes late. pi-webrtc keeps waiting. Set the IDR interval to 1 or 2 seconds. |

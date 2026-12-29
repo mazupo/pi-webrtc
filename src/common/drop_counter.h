@@ -5,10 +5,10 @@
 #include <optional>
 #include <utility>
 
-// Counts dropped frames for a warning at the first drop, then at most every 10 s.
+// Limits a repeated warning to the first, then one every 10 s.
 class DropCounter {
   public:
-    // Returns how many drops to report now, or 0 to stay quiet.
+    // How many to report now, or 0 to stay quiet.
     int Add() {
         count_++;
         const auto now = std::chrono::steady_clock::now();

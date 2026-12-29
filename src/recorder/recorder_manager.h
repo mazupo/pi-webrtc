@@ -27,7 +27,8 @@ class RecorderManager {
     RecorderManager(RecorderConfig config);
     ~RecorderManager();
     void WriteIntoFile(AVPacket *pkt);
-    void Start();
+    // False before the first frame, or if the file cannot be opened.
+    bool Start();
     void Stop();
     bool is_recording() const;
     std::string current_filepath() const;
@@ -35,26 +36,24 @@ class RecorderManager {
   protected:
     std::mutex ctx_mux;
     RecorderConfig config;
-    uint fps;
-    int width;
-    int height;
     std::string record_path;
     AVFormatContext *fmt_ctx;
     std::atomic<bool> is_recording_;
     std::unique_ptr<VideoRecorder> video_recorder;
     std::unique_ptr<AudioRecorder> audio_recorder;
 
-    void CreateVideoRecorder(std::shared_ptr<FrameSource> video_src);
+    void CreateVideoRecorder();
     void OpenFile();
     void CloseCurrentFile();
     void CreateAudioRecorder(std::shared_ptr<AudioCapturer> audio_src);
-    void SubscribeVideoSource(std::shared_ptr<FrameSource> video_src);
+    void SubscribeVideoSource();
     void SubscribeAudioSource(std::shared_ptr<AudioCapturer> audio_src);
 
   private:
     bool auto_start_;
     std::atomic<bool> header_written_;
     std::shared_ptr<FrameSource> video_src_;
+    std::atomic<bool> has_video_;
 
     // Serializes Start(), Stop() and the rotation thread's file switch.
     mutable std::mutex file_mtx_;

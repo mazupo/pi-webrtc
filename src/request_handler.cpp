@@ -116,8 +116,8 @@ void RequestHandler::TakeSnapshot(const protocol::TakeSnapshotRequest &request,
             answer.Fail("no snapshot");
             return;
         }
-        auto jpg_buffer = libjpeg_encoder::ConvertYuvToJpeg(
-            i420buff->DataY(), camera_->width(stream_idx_), camera_->height(stream_idx_), quality);
+        auto jpg_buffer = libjpeg_encoder::ConvertYuvToJpeg(i420buff->DataY(), i420buff->width(),
+                                                            i420buff->height(), quality);
         answer.Send(std::move(jpg_buffer));
     } catch (const std::exception &e) {
         ERROR_PRINT("%s", e.what());
@@ -219,7 +219,11 @@ void RequestHandler::StartRecording(const Answer &answer) {
         answer.Fail("no recorder");
         return;
     }
-    recorder->Start();
+    if (!recorder->Start()) {
+        ERROR_PRINT("Could not start the on-demand recording: no video yet, or no file.");
+        answer.Fail("not recording");
+        return;
+    }
     recording_asker_ = answer.asker();
     DEBUG_PRINT("On-demand recording started.");
 
