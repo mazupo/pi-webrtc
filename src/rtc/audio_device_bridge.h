@@ -69,9 +69,9 @@ class AudioDeviceBridge : public webrtc::AudioDeviceModule {
         return 0;
     }
 
+    // Called when the last viewer leaves. Keeps the capturer for the next one.
     int32_t Terminate() override {
         StopPlayout();
-        subscription_ = {};
         audio_transport_.store(nullptr, std::memory_order_release);
         initialized_.store(false);
         return 0;

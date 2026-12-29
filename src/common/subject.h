@@ -1,90 +1,57 @@
 #ifndef COMMON_SUBJECT_H_
 #define COMMON_SUBJECT_H_
 
-#include <algorithm>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
 
-class Subscription {
-  public:
-    Subscription() = default;
-    Subscription(std::function<void()> unsubscribe)
-        : unsubscribe_(std::move(unsubscribe)) {}
-
-    // Enable move semantics
-    Subscription(Subscription &&) = default;
-    Subscription &operator=(Subscription &&) = default;
-
-    // Disable copy semantics
-    Subscription(const Subscription &) = delete;
-    Subscription &operator=(const Subscription &) = delete;
-
-    ~Subscription() {
-        if (unsubscribe_) {
-            unsubscribe_();
-        }
-    }
-
-  private:
-    std::function<void()> unsubscribe_;
-};
+// Unsubscribes when reset, replaced or destroyed. Waits for a running callback.
+using Subscription = std::shared_ptr<void>;
 
 template <typename T> class Subject {
   public:
     using Callback = std::function<void(const T &)>;
 
-    Subject()
-        : alive_(std::make_shared<bool>(true)) {}
-
     Subscription Subscribe(Callback callback) {
         auto observer = std::make_shared<Observer>();
         observer->callback = std::move(callback);
 
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            observers_.push_back(observer);
-        }
-
-        std::weak_ptr<bool> weak_alive = alive_;
-        auto *mutex_ptr = &mutex_;
-        auto *observers_ptr = &observers_;
-        return Subscription{[weak_alive, mutex_ptr, observers_ptr, observer]() {
-            if (weak_alive.expired()) {
-                return;
-            }
-            std::lock_guard<std::mutex> lock(*mutex_ptr);
-            observers_ptr->erase(
-                std::remove(observers_ptr->begin(), observers_ptr->end(), observer),
-                observers_ptr->end());
-        }};
+        std::lock_guard<std::mutex> lock(mutex_);
+        observers_.push_back(observer);
+        return Subscription(observer.get(), [observer](void *) {
+            std::lock_guard<std::recursive_mutex> lock(observer->mutex);
+            observer->active = false;
+        });
     }
 
     void Next(const T &value) {
         std::vector<std::shared_ptr<Observer>> snapshot;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            std::erase_if(observers_, [](const auto &observer) {
+                return !observer->active;
+            });
             snapshot = observers_;
         }
 
-        for (auto &obs : snapshot) {
-            obs->callback(value);
+        for (auto &observer : snapshot) {
+            std::lock_guard<std::recursive_mutex> lock(observer->mutex);
+            if (observer->active) {
+                observer->callback(value);
+            }
         }
-    }
-
-    size_t ObserverCount() const {
-        std::lock_guard<std::mutex> lock(mutex_);
-        return observers_.size();
     }
 
   private:
     struct Observer {
         Callback callback;
+        std::recursive_mutex mutex; // recursive: a callback may unsubscribe itself
+        std::atomic<bool> active = true;
     };
 
-    std::shared_ptr<bool> alive_;
-    mutable std::mutex mutex_;
+    std::mutex mutex_;
     std::vector<std::shared_ptr<Observer>> observers_;
 };
 
