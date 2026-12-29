@@ -23,6 +23,7 @@ A single binary that streams a camera from a Raspberry Pi or Jetson to a browser
 - **Remote control** — commands and telemetry over WebRTC DataChannels.
 - **Hardware acceleration** — H.264/AV1 on supported devices.
 - **RTSP input** — add WebRTC and DataChannels to an existing IP camera.
+- **Multiple cameras** — stream and record [several cameras](./docs/deployment/multi-camera.md) in one process.
 
 ## Signaling
 
@@ -67,7 +68,7 @@ USB cameras (V4L2) and [RTSP streams](./docs/media/rtsp.md) work on both platfor
 
 ## pi-webrtc Pro
 
-pi-webrtc Pro adds object detection and tracking on Jetson, and all cameras in one process. It comes with every paid plan of [Mazupo Cloud](https://cloud.mazupo.com). See [pi-webrtc Pro](./docs/pro.md).
+pi-webrtc Pro adds object detection and tracking on Jetson. It comes with every paid plan of [Mazupo Cloud](https://cloud.mazupo.com). See [pi-webrtc Pro](./docs/pro.md).
 
 ## License
 

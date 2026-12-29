@@ -56,7 +56,7 @@ If pi-webrtc crashes or the power goes off, the current file still plays, up to 
 
 ## Rotation
 
-Every 60 seconds, pi-webrtc checks the free space on the recording disk. While less than **400 MB** is free, it deletes the oldest hour of files. MP4 and `.jpg` files are deleted together, and empty date and hour folders are removed.
+Every 60 seconds, pi-webrtc checks the free space on the recording disk. While less than **400 MB** is free, it deletes the oldest files. MP4 and `.jpg` files are deleted together, and empty date and hour folders are removed. With [several cameras](../deployment/multi-camera.md), the oldest files of all cameras go first, also those from before you added the list.
 
 So the disk keeps as much history as fits, and recording never stops because the disk is full. To keep recording away from the system disk, give it its own disk. See [Storage](storage.md).
 
@@ -84,12 +84,12 @@ Clients list and download recordings over the same DataChannel. `QUERY_FILE` ret
 | Type | Parameter | Returns |
 |---|---|---|
 | `LATEST_FILE` | none | The newest complete file |
-| `BEFORE_FILE` | A file name, for example `20260719_103000.mp4` | Up to 8 files older than that one |
+| `BEFORE_FILE` | The path of a recording, as an earlier answer gave it | Up to 8 files older than that one |
 | `BEFORE_TIME` | A time, for example `20260719_103000` | The file at that time, or the one before it |
 
 The `mode` field selects the set of files:
 
-- `RECORDING`: the recordings under `--record-path`, in the date and hour folders above.
+- `RECORDING`: the recordings under `--record-path`, in the date and hour folders above. With several cameras, the answer has the recordings of all of them, newest first.
 - `TIMELAPSE`: the files in `<record-path>/timelapse`, for timelapse videos that you made yourself. See [Timelapse](timelapse.md).
 
 The DataChannel also has `TAKE_SNAPSHOT`, for one JPEG at a chosen quality, and `CONTROL_CAMERA`, to change the image controls while running. See [DataChannels](../reference/datachannels.md).

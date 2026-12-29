@@ -7,8 +7,7 @@
 
 #include "capturer/video_capturer.h"
 #include "common/logging.h"
-#include "common/utils.h"
-#include "recorder/media_query.h"
+#include "recorder/media_files.h"
 #include "recorder/recorder_manager.h"
 
 namespace {
@@ -32,18 +31,20 @@ std::string MimeType(const std::string &path) {
 } // namespace
 
 std::unique_ptr<RequestHandler> RequestHandler::Create(std::shared_ptr<VideoCapturer> camera,
-                                                       int stream_idx, std::string record_path,
-                                                       std::string ondemand_path) {
-    return std::make_unique<RequestHandler>(std::move(camera), stream_idx, std::move(record_path),
-                                            std::move(ondemand_path));
+                                                       int stream_idx,
+                                                       std::vector<std::string> record_paths,
+                                                       std::vector<std::string> ondemand_paths) {
+    return std::make_unique<RequestHandler>(std::move(camera), stream_idx, std::move(record_paths),
+                                            std::move(ondemand_paths));
 }
 
 RequestHandler::RequestHandler(std::shared_ptr<VideoCapturer> camera, int stream_idx,
-                               std::string record_path, std::string ondemand_path)
+                               std::vector<std::string> record_paths,
+                               std::vector<std::string> ondemand_paths)
     : camera_(std::move(camera)),
       stream_idx_(stream_idx),
-      record_path_(std::move(record_path)),
-      ondemand_path_(std::move(ondemand_path)),
+      record_paths_(std::move(record_paths)),
+      ondemand_paths_(std::move(ondemand_paths)),
       thread_(webrtc::Thread::Create()) {
     if (!thread_->Start()) {
         ERROR_PRINT("Request thread start failed!");
@@ -126,7 +127,7 @@ void RequestHandler::TakeSnapshot(const protocol::TakeSnapshotRequest &request,
 }
 
 void RequestHandler::QueryFile(const protocol::QueryFileRequest &request, const Answer &answer) {
-    if (record_path_.empty()) {
+    if (record_paths_.empty()) {
         ERROR_PRINT("Recording path is not set, unable to query files.");
         answer.Fail("no recordings");
         return;
@@ -135,18 +136,29 @@ void RequestHandler::QueryFile(const protocol::QueryFileRequest &request, const 
     auto type = request.type();
     const bool is_timelapse = (request.mode() == protocol::VideoMode::TIMELAPSE);
     const std::string &parameter = request.parameter();
-    auto search_dir = is_timelapse ? record_path_ + "timelapse" : record_path_;
 
     DEBUG_PRINT("Received query request: mode=%s, type=%d, param=%s",
                 (is_timelapse ? "TIMELAPSE" : "RECORDING"), type, parameter.c_str());
 
+    auto folders = record_paths_;
+    if (is_timelapse) {
+        for (auto &folder : folders) {
+            folder += "timelapse";
+        }
+    }
     std::vector<std::string> paths;
     if (type == protocol::QueryFileType::LATEST_FILE || parameter.empty()) {
-        paths.push_back(media_query::FindLatestCompleteFile(search_dir, ".mp4"));
-    } else if (type == protocol::QueryFileType::BEFORE_FILE) {
-        paths = media_query::FindOlderFiles(search_dir, parameter, 8);
+        paths.push_back(media_files::FindLatestCompleteFile(folders, ".mp4"));
     } else if (type == protocol::QueryFileType::BEFORE_TIME) {
-        paths.push_back(media_query::FindFilesFromDatetime(search_dir, parameter));
+        paths.push_back(media_files::FindFilesFromDatetime(folders, parameter));
+    } else if (type == protocol::QueryFileType::BEFORE_FILE) {
+        // On-demand recordings are listed on their own.
+        if (!media_files::FileInside(parameter, ondemand_paths_).empty()) {
+            folders = ondemand_paths_;
+        }
+        if (!media_files::FileInside(parameter, folders).empty()) {
+            paths = media_files::FindOlderFiles(folders, parameter, 8);
+        }
     }
     ResponseQueryFile(answer, paths, request.mode());
 }
@@ -162,9 +174,9 @@ void RequestHandler::ResponseQueryFile(const Answer &answer, const std::vector<s
         }
         auto *file = resp.add_files();
         file->set_filepath(path);
-        file->set_duration_sec(media_query::GetVideoDuration(path));
+        file->set_duration_sec(media_files::GetVideoDuration(path));
 
-        std::string base64_data = media_query::GetThumbnailBase64(path);
+        std::string base64_data = media_files::GetThumbnailBase64(path);
         if (!base64_data.empty()) {
             file->set_thumbnail("data:image/jpeg;base64," + base64_data);
         }
@@ -174,7 +186,9 @@ void RequestHandler::ResponseQueryFile(const Answer &answer, const std::vector<s
 
 void RequestHandler::TransferFile(const protocol::TransferFileRequest &request,
                                   const Answer &answer) {
-    auto path = utils::FileInside(request.filepath(), {record_path_, ondemand_path_});
+    auto folders = record_paths_;
+    folders.insert(folders.end(), ondemand_paths_.begin(), ondemand_paths_.end());
+    auto path = media_files::FileInside(request.filepath(), folders);
     std::ifstream file(path, std::ios::binary);
     if (path.empty() || !file.is_open()) {
         ERROR_PRINT("Refusing to send %s: not a file in the recording folders.",

@@ -2,6 +2,7 @@
 #include "common/logging.h"
 #include "common/v4l2_frame_buffer.h"
 
+#include <media/base/media_constants.h>
 #include <modules/video_coding/include/video_codec_interface.h>
 #include <modules/video_coding/include/video_error_codes.h>
 
@@ -32,8 +33,15 @@ constexpr Gear kAv1Gears[] = {
 // target, so NVENC's undershoot may stall it; spend up to 25% more while the network has room.
 constexpr int64_t kGearHeadroomPercent = 125;
 
-std::vector<webrtc::VideoEncoder::ResolutionBitrateLimits> ScaleGears(std::span<const Gear> gears,
-                                                                      int fps) {
+// Empty for the other codecs.
+std::vector<webrtc::VideoEncoder::ResolutionBitrateLimits>
+ScaleGears(webrtc::VideoCodecType codec_type, int fps) {
+    std::span<const Gear> gears;
+    if (codec_type == webrtc::kVideoCodecH264) {
+        gears = kH264Gears;
+    } else if (codec_type == webrtc::kVideoCodecAV1) {
+        gears = kAv1Gears;
+    }
     const double scale = 1000.0 * fps / kGearFps;
     std::vector<webrtc::VideoEncoder::ResolutionBitrateLimits> limits;
     for (const auto &g : gears) {
@@ -56,16 +64,15 @@ JetsonVideoEncoder::JetsonVideoEncoder(RtcEncoderConfig config, webrtc::VideoCod
     : target_fps_(config.fps),
       target_bitrate_bps_(0),
       max_bitrate_kbps_(config.max_bitrate),
-      callback_(nullptr) {
+      callback_(nullptr),
+      adaptive_(!config.no_adaptive) {
     if (config.max_playout_delay_ms >= 0) {
         playout_delay_ =
             webrtc::VideoPlayoutDelay(webrtc::TimeDelta::Millis(config.min_playout_delay_ms),
                                       webrtc::TimeDelta::Millis(config.max_playout_delay_ms));
     }
-    if (!config.no_adaptive && codec_type == webrtc::kVideoCodecH264) {
-        bitrate_limits_ = ScaleGears(kH264Gears, config.fps);
-    } else if (!config.no_adaptive && codec_type == webrtc::kVideoCodecAV1) {
-        bitrate_limits_ = ScaleGears(kAv1Gears, config.fps);
+    if (adaptive_) {
+        bitrate_limits_ = ScaleGears(codec_type, config.fps);
     }
 }
 
@@ -83,6 +90,11 @@ int32_t JetsonVideoEncoder::InitEncode(const webrtc::VideoCodec *codec_settings,
     width_ = codec_settings->width;
     height_ = codec_settings->height;
     target_bitrate_bps_ = codec_settings->startBitrate * 1000;
+    // Each camera has its own rate. WebRTC fills in its default while an RTSP stream is not open.
+    const int fps = static_cast<int>(codec_settings->maxFramerate);
+    if (adaptive_ && fps > 0 && fps != webrtc::kDefaultVideoMaxFramerate) {
+        bitrate_limits_ = ScaleGears(codec_settings->codecType, fps);
+    }
 
     encoded_image_.timing_.flags = webrtc::VideoSendTiming::TimingFrameFlags::kInvalid;
     encoded_image_.content_type_ = webrtc::VideoContentType::UNSPECIFIED;

@@ -4,7 +4,6 @@
 
 #include "common/latency_tracer.h"
 #include "common/logging.h"
-#include "common/utils.h"
 #include "conductor.h"
 #include "config.h"
 #include "parser.h"
@@ -17,26 +16,40 @@ namespace {
 
 void Run(const AppConfig &args) {
     std::shared_ptr<Conductor> conductor = Conductor::Create(args);
-    std::unique_ptr<RecorderManager> bg_recorder_mgr;
+    std::vector<std::unique_ptr<RecorderManager>> bg_recorder_mgrs;
     std::shared_ptr<RecorderManager> ondemand_recorder_mgr;
 
-    // Background recorder
-    if ((args.record_mode == RecordMode::Background || args.record_mode == -1) &&
-        utils::CreateFolder(args.recorder.path)) {
-        bg_recorder_mgr = RecorderManager::Create(conductor->VideoSource(),
-                                                  conductor->AudioSource(), args.recorder);
-        DEBUG_PRINT("Background recorder is running!");
+    // All cameras make space together, also from recordings made without the list.
+    std::vector<std::string> record_paths{args.recorder.path};
+    std::vector<std::string> ondemand_paths{args.record_ondemand_path};
+    for (const auto &camera : args.cameras) {
+        record_paths.push_back(camera.recorder.path);
+        ondemand_paths.push_back(camera.record_ondemand_path);
     }
 
-    // On-demand recorder
-    if (args.record_mode == RecordMode::OnDemand || args.record_mode == -1) {
-        auto ondemand_config = args.recorder;
-        ondemand_config.path = args.record_ondemand_path;
-        if (utils::CreateFolder(ondemand_config.path)) {
-            ondemand_recorder_mgr = RecorderManager::Create(
-                conductor->VideoSource(), conductor->AudioSource(), ondemand_config, false);
+    const bool background = args.record_mode != RecordMode::OnDemand;
+    const bool ondemand = args.record_mode != RecordMode::Background;
+    for (const auto &camera : conductor->CameraInstances()) {
+        if (!camera.args.enable_record) {
+            continue;
+        }
+
+        auto config = camera.args.recorder;
+        config.rotated_paths = record_paths;
+        if (background) {
+            if (auto recorder =
+                    RecorderManager::Create(camera.capturer, conductor->AudioSource(), config)) {
+                bg_recorder_mgrs.push_back(std::move(recorder));
+            }
+        }
+
+        // On demand, only the first recording camera records.
+        if (ondemand && !ondemand_recorder_mgr) {
+            config.path = camera.args.record_ondemand_path;
+            config.rotated_paths = ondemand_paths;
+            ondemand_recorder_mgr =
+                RecorderManager::Create(camera.capturer, conductor->AudioSource(), config, false);
             conductor->SetOnDemandRecorder(ondemand_recorder_mgr);
-            DEBUG_PRINT("On-demand recorder is ready.");
         }
     }
 
@@ -78,7 +91,7 @@ void Run(const AppConfig &args) {
     ioc.run();
 
     // Before the rest, which may take longer to stop.
-    bg_recorder_mgr.reset();
+    bg_recorder_mgrs.clear();
     if (ondemand_recorder_mgr) {
         ondemand_recorder_mgr->Stop();
     }

@@ -124,6 +124,11 @@ elseif(BUILD_TEST STREQUAL "recorder")
     target_link_libraries(test-recorder
         recorder
     )
+elseif(BUILD_TEST STREQUAL "media_files")
+    add_executable(test-media-files test/test_media_files.cpp)
+    target_link_libraries(test-media-files
+        recorder
+    )
 elseif(BUILD_TEST STREQUAL "unix-socket")
     add_executable(test_unix_socket test/test_unix_socket_server.cpp)
     target_link_libraries(test_unix_socket ipc)

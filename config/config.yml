@@ -9,6 +9,19 @@ fps: 60
 width: 1920
 height: 1080
 
+# ── Several cameras ──────────────────────────────────────────────────────────
+# Replaces `camera:` above. See docs/deployment/multi-camera.md.
+#
+# cameras:
+#   - camera: libcamera:0
+#     alias: front
+#   - camera: v4l2:0
+#     v4l2-format: mjpeg
+#     alias: usb
+#     width: 1280
+#     height: 720
+#     fps: 30
+
 # ── Hardware / encoding ──────────────────────────────────────────────────────
 hw-accel: true # Set to false if using Raspberry Pi 5 (Not hardware encoding capable)
 no-adaptive: false

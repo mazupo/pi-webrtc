@@ -2,8 +2,9 @@
 
 #include <algorithm>
 
+#include <rtc_base/crypto_random.h>
+
 #include "common/logging.h"
-#include "common/utils.h"
 
 namespace {
 
@@ -36,7 +37,7 @@ RtcChannel::RtcChannel(ChannelRole role,
                        std::shared_ptr<SendScheduler> scheduler, RequestFunc on_request)
     : data_channel(data_channel),
       role_(role),
-      id_(utils::GenerateUuid()),
+      id_(webrtc::CreateRandomUuid()),
       label_(data_channel->label()),
       framing_(std::move(framing)),
       scheduler_(std::move(scheduler)),
@@ -154,7 +155,7 @@ void RtcChannel::Enqueue(const protocol::Packet &packet, SendPriority priority,
 std::string RtcChannel::SendStreamHeader(const std::string &request_id,
                                          const std::string &mime_type, uint64_t total_length,
                                          uint64_t file_size, const std::string &to) {
-    auto stream_id = utils::GenerateUuid();
+    auto stream_id = webrtc::CreateRandomUuid();
 
     protocol::Packet pkt;
     pkt.set_request_id(request_id);

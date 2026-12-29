@@ -1,9 +1,9 @@
 #include "rtc/rtc_peer.h"
-#include "common/utils.h"
 
 #include <regex>
 #include <utility>
 
+#include <rtc_base/crypto_random.h>
 #include <rtc_base/thread.h>
 
 #include "rtc/datachannel/channel_framing.h"
@@ -22,7 +22,7 @@ webrtc::scoped_refptr<RtcPeer> RtcPeer::Create(PeerConfig config) {
 }
 
 RtcPeer::RtcPeer(PeerConfig config)
-    : id_(utils::GenerateUuid()),
+    : id_(webrtc::CreateRandomUuid()),
       timeout_(config.timeout),
       backend_(config.backend),
       is_publisher_(config.is_publisher),

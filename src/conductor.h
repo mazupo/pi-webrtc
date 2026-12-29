@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <api/peer_connection_interface.h>
 #include <rtc_base/thread.h>
@@ -18,6 +19,12 @@
 #include "rtc/rtc_peer.h"
 #include "track/scale_track_source.h"
 
+struct CameraInstance {
+    CameraConfig args;
+    std::shared_ptr<VideoCapturer> capturer;
+    webrtc::scoped_refptr<webrtc::VideoTrackInterface> video_track;
+};
+
 class Conductor : public PeerFactory {
   public:
     static std::shared_ptr<Conductor> Create(AppConfig args);
@@ -28,7 +35,7 @@ class Conductor : public PeerFactory {
     webrtc::scoped_refptr<RtcPeer> CreatePeerConnection(PeerConfig peer_config) override;
     std::optional<std::string> ResolveWebrtcAlias(const std::string &requested) const override;
     std::shared_ptr<AudioCapturer> AudioSource() const;
-    std::shared_ptr<VideoCapturer> VideoSource() const;
+    const std::vector<CameraInstance> &CameraInstances() const;
     void EnsureTracksAdded(webrtc::scoped_refptr<RtcPeer> peer) override;
     RequestSink *GetRequestSink() const override;
     void SetOnDemandRecorder(std::shared_ptr<RecorderManager> recorder);
@@ -43,8 +50,10 @@ class Conductor : public PeerFactory {
     void InitializeDataChannels(webrtc::scoped_refptr<RtcPeer> peer);
 
     void
-    ApplyBitrateSettings(webrtc::scoped_refptr<webrtc::PeerConnectionInterface> peer_connection);
-    void AddTracks(webrtc::scoped_refptr<RtcPeer> peer);
+    ApplyBitrateSettings(webrtc::scoped_refptr<webrtc::PeerConnectionInterface> peer_connection,
+                         int min_kbps, int start_kbps, int max_kbps);
+    void AddTracks(webrtc::scoped_refptr<RtcPeer> peer,
+                   const std::optional<std::string> &camera_alias = std::nullopt);
 
     std::unique_ptr<webrtc::Thread> network_thread_;
     std::unique_ptr<webrtc::Thread> worker_thread_;
@@ -52,12 +61,10 @@ class Conductor : public PeerFactory {
 
     bool use_alsa_audio_capture_ = false;
     std::shared_ptr<AudioCapturer> audio_capture_source_;
-    std::shared_ptr<VideoCapturer> video_capture_source_;
     webrtc::scoped_refptr<AudioDeviceBridge> adm_;
     webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> peer_connection_factory_;
     webrtc::scoped_refptr<webrtc::AudioTrackInterface> audio_track_;
-    webrtc::scoped_refptr<webrtc::VideoTrackInterface> video_track_;
-    webrtc::scoped_refptr<ScaleTrackSource> video_track_source_;
+    std::vector<CameraInstance> camera_instances_;
 
     std::shared_ptr<EndpointRegistry> endpoint_registry_;
     std::unique_ptr<RequestHandler> request_handler_;

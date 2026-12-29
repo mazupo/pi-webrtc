@@ -6,7 +6,7 @@
 class Parser {
   public:
     static void ParseArgs(int argc, char *argv[], AppConfig &args);
-    static void ParseDevice(AppConfig &args);
+    static void ParseDevice(CameraConfig &args);
     // Copies the options several modules share into each module config.
     static void CopySharedOptions(AppConfig &args);
 };
