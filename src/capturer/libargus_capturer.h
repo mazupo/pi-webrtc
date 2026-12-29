@@ -1,6 +1,7 @@
 #ifndef LIBARGUS_CAPTURER_H_
 #define LIBARGUS_CAPTURER_H_
 
+#include <atomic>
 #include <utility>
 #include <vector>
 
@@ -39,6 +40,11 @@ class StreamHandler {
     }
     bool PrepareBuffers(Argus::OutputStream *stream);
     void StartCapture();
+    void StopCapture();
+    // After StopCapture(), when nothing reads the last frames any more.
+    void ReleaseBuffers();
+    // Failed tries since the last frame.
+    int failures() const { return failures_; }
 
   private:
     struct CaptureBuffer {
@@ -55,12 +61,12 @@ class StreamHandler {
 
     std::vector<std::unique_ptr<CaptureBuffer>> buffers_;
     FrameStream frames_;
+    std::atomic<int> failures_ = 0;
 
     std::unique_ptr<Worker> worker_;
 
     V4L2FrameBufferRef WrapBuffer(int dma_fd, timeval timestamp) const;
     void CaptureImage();
-    void ReleaseBuffers();
 };
 
 class LibargusCapturer : public VideoCapturer {
@@ -85,7 +91,7 @@ class LibargusCapturer : public VideoCapturer {
     VideoCaptureConfig config_;
 
     Argus::CameraDevice *camera_device_ = nullptr;
-    Argus::UniqueObj<Argus::CameraProvider> camera_provider_;
+    std::shared_ptr<Argus::UniqueObj<Argus::CameraProvider>> camera_provider_;
     Argus::UniqueObj<Argus::CaptureSession> capture_session_;
     Argus::ICaptureSession *icapture_session_ = nullptr;
     Argus::UniqueObj<Argus::Request> request_;
@@ -96,9 +102,10 @@ class LibargusCapturer : public VideoCapturer {
     // Out of range is the main stream.
     StreamHandler &StreamAt(int stream_idx) const;
 
-    void Initialize();
+    void Open() override;
+    bool Capture() override;
+    void Close() override;
     void InitStreams();
-    void StartCapture() override;
 
     Argus::SensorMode *FindBestSensorMode(int req_width, int req_height, int req_fps);
 };

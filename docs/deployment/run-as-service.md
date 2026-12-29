@@ -80,4 +80,4 @@ Skip this step to use ALSA, or if you use `--no-audio`. A service has no user se
     journalctl -u pi-webrtc.service -f
     ```
 
-`Restart=always` also brings pi-webrtc back after it exits on purpose: when an [RTSP stream](../media/rtsp.md) changes its size or codec, or when a [USB camera](../media/usb-camera.md) is unplugged.
+If an [RTSP stream](../media/rtsp.md) changes its size or codec, pi-webrtc exits, and `Restart=always` starts it again.

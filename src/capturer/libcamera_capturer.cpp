@@ -100,14 +100,17 @@ std::optional<libcamera::ControlValue> ToControlValue(const libcamera::ControlIn
     }
 }
 
+std::mutex manager_mutex; // held while a camera takes the manager or lets it go
+
 // libcamera allows one manager per process, so all cameras share it. It stops with the last one.
 std::shared_ptr<libcamera::CameraManager> SharedCameraManager() {
+    std::lock_guard<std::mutex> lock(manager_mutex);
     static std::weak_ptr<libcamera::CameraManager> shared;
     auto manager = shared.lock();
     if (!manager) {
         manager = std::make_shared<libcamera::CameraManager>();
         if (manager->start() != 0) {
-            throw std::runtime_error("Failed to start camera manager");
+            throw std::runtime_error("failed to start the camera manager");
         }
         shared = manager;
     }
@@ -118,41 +121,61 @@ std::shared_ptr<libcamera::CameraManager> SharedCameraManager() {
 
 std::shared_ptr<LibcameraCapturer> LibcameraCapturer::Create(VideoCaptureConfig config) {
     auto ptr = std::make_shared<LibcameraCapturer>(config);
-    ptr->InitCamera();
-    ptr->InitControls(config.controls);
-    ptr->StartCapture();
+    ptr->Start();
     return ptr;
 }
 
 LibcameraCapturer::LibcameraCapturer(VideoCaptureConfig config)
-    : camera_id_(config.camera_id),
+    : VideoCapturer(config.camera),
+      camera_id_(config.camera_id),
       num_streams_(std::clamp(config.num_streams, 1, kMaxStreams)),
       fps_(config.fps),
       rotation_(config.rotation),
       format_(config.format),
+      requested_controls_(config.controls),
       is_controls_updated_(false),
-      stopping_(false) {
+      capturing_(false) {
     streams_[0].width = config.width;
     streams_[0].height = config.height;
     streams_[1].width = config.sub_width;
     streams_[1].height = config.sub_height;
 }
 
-LibcameraCapturer::~LibcameraCapturer() {
-    // Null when no camera was found.
+LibcameraCapturer::~LibcameraCapturer() { Stop(); }
+
+void LibcameraCapturer::Open() {
+    InitCamera();
+    InitControls();
+    StartCamera();
+}
+
+// The frames come on libcamera's own thread.
+bool LibcameraCapturer::Capture() {
+    wait_.For(std::chrono::seconds(1));
+    return capturing_ || Lost("its requests were cancelled");
+}
+
+void LibcameraCapturer::Close() {
+    {
+        std::lock_guard<std::mutex> lock(control_mutex_);
+        capturing_ = false;
+    }
     if (camera_) {
-        stopping_ = true;
         camera_->stop();
+        camera_->requestCompleted.disconnect(this);
+        for (auto &stream : streams_) {
+            stream.frames.Clear();
+        }
+        wait_.For(kLastFrames);
     }
     // Before the buffers they use.
     requests_.clear();
     for (auto &[fd, mapping] : mapped_buffers_) {
         munmap(mapping.first, mapping.second);
     }
-    if (allocator_) {
-        for (int i = 0; i < num_streams_; i++) {
-            allocator_->free(streams_[i].stream);
-        }
+    mapped_buffers_.clear();
+    for (auto &stream : streams_) {
+        stream.buffers.clear();
     }
     allocator_.reset();
     heap_buffers_.clear();
@@ -161,23 +184,28 @@ LibcameraCapturer::~LibcameraCapturer() {
         camera_->release();
         camera_.reset();
     }
+    std::lock_guard<std::mutex> lock(manager_mutex);
+    cm_.reset();
 }
 
 void LibcameraCapturer::InitCamera() {
     cm_ = SharedCameraManager();
     auto cameras = cm_->cameras();
     if (cameras.size() == 0) {
-        throw std::runtime_error("No camera is available via libcamera.");
+        throw std::runtime_error("no camera is available via libcamera");
     }
 
     if (camera_id_ >= cameras.size()) {
-        throw std::runtime_error("Selected camera is not available.");
+        throw std::runtime_error("the selected camera is not available");
     }
 
     std::string const &cam_id = cameras[camera_id_]->id();
     INFO_PRINT("camera id: %s", cam_id.c_str());
-    camera_ = cm_->get(cam_id);
-    camera_->acquire();
+    auto camera = cm_->get(cam_id);
+    if (!camera || camera->acquire() != 0) {
+        throw std::runtime_error("the camera is in use");
+    }
+    camera_ = std::move(camera);
 
     std::vector<libcamera::StreamRole> roles = {libcamera::StreamRole::VideoRecording};
     if (num_streams_ > 1) {
@@ -186,8 +214,8 @@ void LibcameraCapturer::InitCamera() {
     }
     camera_config_ = camera_->generateConfiguration(roles);
     if (!camera_config_ || camera_config_->size() != roles.size()) {
-        ERROR_PRINT("The camera cannot output %zu streams at once.", roles.size());
-        exit(EXIT_FAILURE);
+        throw std::runtime_error("the camera cannot output " + std::to_string(roles.size()) +
+                                 " streams at once");
     }
 
     if (rotation_ == 90) {
@@ -218,8 +246,7 @@ void LibcameraCapturer::InitCamera() {
 
     auto validation = camera_config_->validate();
     if (validation == libcamera::CameraConfiguration::Status::Invalid) {
-        ERROR_PRINT("Failed to validate camera configuration.");
-        exit(EXIT_FAILURE);
+        throw std::runtime_error("failed to validate the camera configuration");
     }
 
     for (int i = 0; i < num_streams_; i++) {
@@ -237,15 +264,14 @@ void LibcameraCapturer::InitCamera() {
 
         // Frames are read as tightly packed I420, which a padded row would break.
         if (static_cast<unsigned int>(streams_[i].width) != stream_config.stride) {
-            ERROR_PRINT("The %s stream's stride (%u) is not equal to its width (%d). Try a width "
-                        "that is a multiple of 64.",
-                        name, stream_config.stride, streams_[i].width);
-            exit(EXIT_FAILURE);
+            throw std::runtime_error("the width of the " + std::string(name) +
+                                     " stream must be a multiple of 64");
         }
     }
 }
 
-void LibcameraCapturer::InitControls(const CameraControls &requested) {
+void LibcameraCapturer::InitControls() {
+    const auto &requested = requested_controls_;
     const auto &supported = camera_->controls();
 
     if (requested.gain) {
@@ -329,11 +355,14 @@ int LibcameraCapturer::height(int stream_idx) const { return StreamAt(stream_idx
 bool LibcameraCapturer::has_sub_stream() const { return num_streams_ > 1; }
 
 bool LibcameraCapturer::SetControls(int key, double value) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    if (!capturing_) {
+        return false;
+    }
     auto control = ToControlValue(camera_->controls(), key, value);
     if (!control) {
         return false;
     }
-    std::lock_guard<std::mutex> lock(control_mutex_);
     DEBUG_PRINT("  Set camera control: %d, %f", key, value);
     controls_.set(key, *control);
     is_controls_updated_ = true;
@@ -368,11 +397,11 @@ void LibcameraCapturer::AllocateBuffer() {
     for (unsigned int j = 0; j < kBufferCount; j++) {
         auto request = camera_->createRequest();
         if (!request) {
-            ERROR_PRINT("Can't create camera request");
+            throw std::runtime_error("can't create a camera request");
         }
         for (int i = 0; i < num_streams_; i++) {
             if (request->addBuffer(streams_[i].stream, streams_[i].buffers[j]) < 0) {
-                ERROR_PRINT("Can't set buffer for request");
+                throw std::runtime_error("can't set the buffer of a request");
             }
         }
         requests_.push_back(std::move(request));
@@ -403,28 +432,19 @@ void LibcameraCapturer::AllocateIspBuffers(StreamState &stream) {
     if (!allocator_) {
         allocator_ = std::make_unique<libcamera::FrameBufferAllocator>(camera_);
     }
-    if (allocator_->allocate(stream.stream) < 0) {
-        ERROR_PRINT("Can't allocate buffers");
+    if (allocator_->allocate(stream.stream) != kBufferCount) {
+        throw std::runtime_error("can't allocate the camera buffers");
     }
-
-    auto &buffers = allocator_->buffers(stream.stream);
-    if (kBufferCount != buffers.size()) {
-        ERROR_PRINT("Buffer counts not match allocated buffer number");
-        exit(1);
-    }
-    for (auto &buffer : buffers) {
+    for (auto &buffer : allocator_->buffers(stream.stream)) {
         stream.buffers.push_back(buffer.get());
     }
 }
 
 void LibcameraCapturer::RequestComplete(libcamera::Request *request) {
-    // stop() cancels the queued requests.
-    if (stopping_) {
+    // stop() cancels the queued requests, and so does a failure.
+    if (!capturing_ || request->status() == libcamera::Request::RequestCancelled) {
+        capturing_ = false;
         return;
-    }
-    if (request->status() == libcamera::Request::RequestCancelled) {
-        DEBUG_PRINT("Request has been cancelled");
-        exit(1);
     }
 
     const bool traced = latency::Enabled();
@@ -482,33 +502,30 @@ Subscription LibcameraCapturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback 
     return StreamAt(stream_idx).frames.Subscribe(std::move(callback));
 }
 
-void LibcameraCapturer::StartCapture() {
+void LibcameraCapturer::StartCamera() {
     int ret = camera_->configure(camera_config_.get());
     if (ret < 0) {
-        ERROR_PRINT("Failed to configure camera");
-        exit(1);
+        throw std::runtime_error("failed to configure the camera");
     }
 
     AllocateBuffer();
 
     ret = camera_->start(&controls_);
     if (ret) {
-        ERROR_PRINT("Failed to start capturing");
-        exit(1);
+        throw std::runtime_error("failed to start capturing");
     }
 
     {
         std::lock_guard<std::mutex> lock(control_mutex_);
         controls_.clear();
+        capturing_ = true;
     }
 
     camera_->requestCompleted.connect(this, &LibcameraCapturer::RequestComplete);
 
     for (auto &request : requests_) {
-        ret = camera_->queueRequest(request.get());
-        if (ret < 0) {
-            ERROR_PRINT("Can't queue request");
-            camera_->stop();
+        if (camera_->queueRequest(request.get()) < 0) {
+            throw std::runtime_error("can't queue a request");
         }
     }
 }

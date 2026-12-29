@@ -213,7 +213,7 @@ Then:
     ./pi-webrtc --camera=rtsp://127.0.0.1:8554/ds-test --hw-accel --uid=jetson-ds --no-audio --use-whep
     ```
 
-If you start pi-webrtc before the `**PERF:` lines, it logs `Could not open rtsp://...; retrying every second.` Leave it running. It connects when the stream starts. The first picture can then take about 5 seconds, because pi-webrtc waits for a keyframe.
+If you start pi-webrtc before the `**PERF:` lines, it logs `Could not open rtsp://...; retrying every 1 s.` Leave it running. It connects when the stream starts. The first picture can then take about 5 seconds, because pi-webrtc waits for a keyframe.
 
 The samples whose names start with `source30` or `source4` read video files from `samples/streams`. To use them, copy that folder to `~/deepstream` too.
 
@@ -224,8 +224,8 @@ The samples whose names start with `source30` or `source4` read video files from
 
 | Log | What it means |
 | --- | --- |
-| `Could not open rtsp://...: ...; retrying every second.` | pi-webrtc cannot reach the stream yet. Check the URL, the user, the password and the network. |
-| `Lost the RTSP stream (...); reconnecting.` | The stream stopped. pi-webrtc keeps trying. |
+| `Could not open rtsp://...: ...; retrying every 1 s.` | pi-webrtc cannot reach the stream yet. Check the URL, the user, the password and the network. |
+| `Lost rtsp://... (...); opening it again.` | The stream stopped. pi-webrtc keeps trying. |
 | `The RTSP stream changed from ... to ...; restart to follow it.` | The size or the codec changed. pi-webrtc exits. Let systemd start it again. |
 | `Could not open ...: the stream uses a codec other than H264, H265 or MJPEG` | Change the codec in the camera settings. |
 | `No V4L2 hardware decoder at /dev/video10.` | Normal on a Pi 5. It decodes in software. |

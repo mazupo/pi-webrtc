@@ -2,6 +2,7 @@
 #define RECORDER_MANAGER_H_
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
@@ -31,6 +32,7 @@ class RecorderManager {
     // False before the first frame, or if the file cannot be opened.
     bool Start();
     void Stop();
+    // Also while the camera is lost.
     bool is_recording() const;
     std::string current_filepath() const;
 
@@ -55,6 +57,7 @@ class RecorderManager {
     std::atomic<bool> header_written_;
     std::shared_ptr<FrameSource> video_src_;
     std::atomic<bool> has_video_;
+    std::atomic<std::chrono::steady_clock::time_point> last_frame_at_{};
 
     // Serializes Start(), Stop() and the rotation thread's file switch.
     mutable std::mutex file_mtx_;
@@ -76,6 +79,7 @@ class RecorderManager {
     void StartRotationThread();
     void RequestNextFile(int64_t frame_us);
     void OpenNextFile(int64_t frame_us);
+    void CloseStalledFile();
     void MakePreviewImage(std::string path);
     std::string ReplaceExtension(const std::string &url, const std::string &new_extension);
 };

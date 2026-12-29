@@ -50,13 +50,13 @@ Every MP4 file has a `.jpg` preview from the same video. Clients use it to draw 
 - `--file-duration` sets the length of each video file: 60 seconds by default. In `snapshot` mode, it is the time between snapshots.
 - `--jpeg-quality` sets the quality of snapshots and thumbnails.
 
-When you stop pi-webrtc with Ctrl+C or `systemctl stop`, it finishes the current file first.
+When you stop pi-webrtc with Ctrl+C or `systemctl stop`, it finishes the current file first. It also does so when a camera is lost, and starts a new file when the camera comes back.
 
 If pi-webrtc crashes or the power goes off, the current file still plays, up to about its last second. This needs **FFmpeg 7.1 or newer**.
 
 ## Rotation
 
-Every 60 seconds, pi-webrtc checks the free space on the recording disk. While less than **400 MB** is free, it deletes the oldest files. MP4 and `.jpg` files are deleted together, and empty date and hour folders are removed. With [several cameras](../deployment/multi-camera.md), the oldest files of all cameras go first, also those from before you added the list.
+Every 5 seconds, pi-webrtc checks the free space on the recording disk. While less than **400 MB** is free, it deletes the oldest files. MP4 and `.jpg` files are deleted together, and empty date and hour folders are removed. With [several cameras](../deployment/multi-camera.md), the oldest files of all cameras go first, also those from before you added the list.
 
 So the disk keeps as much history as fits, and recording never stops because the disk is full. To keep recording away from the system disk, give it its own disk. See [Storage](storage.md).
 

@@ -49,6 +49,8 @@ Over MQTT and an SFU, a viewer gets every camera with `webrtc: true` at once, ea
 
 Snapshots and camera controls use the first camera in the list. On-demand recording uses the first camera with `record: true`.
 
+If one camera fails, the others keep running, and pi-webrtc keeps trying to open it again. Only an [RTSP stream](../media/rtsp.md#what-pi-webrtc-does-with-the-stream) that changes its size or codec stops all of them.
+
 ## One process per camera
 
 Give each process its own `--camera`, `--uid`, `--whep-port` and `--record-path`:

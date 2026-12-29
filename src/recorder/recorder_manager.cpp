@@ -78,7 +78,8 @@ bool MakeSpace(const RecorderConfig &config) {
 
 } // namespace
 
-const int ROTATION_PERIOD = 60;
+// How often to look at the disk, and at a camera without frames.
+constexpr auto kCheckInterval = std::chrono::seconds(5);
 const char *CONTAINER_FORMAT = "mp4";
 const char *PREVIEW_IMAGE_EXTENSION = ".jpg";
 
@@ -120,7 +121,7 @@ void RecorderManager::StartRotationThread() {
             {
                 std::unique_lock<std::mutex> lock(rotation_mtx_);
                 auto timeout = low_space ? std::chrono::milliseconds(100)
-                                         : std::chrono::milliseconds(ROTATION_PERIOD * 1000);
+                                         : std::chrono::milliseconds(kCheckInterval);
                 rotation_cv_.wait_for(lock, timeout, [this]() {
                     return rotation_abort_ || due_frame_us_.has_value();
                 });
@@ -131,6 +132,8 @@ void RecorderManager::StartRotationThread() {
             }
             if (frame_us) {
                 OpenNextFile(*frame_us);
+            } else {
+                CloseStalledFile();
             }
         }
     });
@@ -152,16 +155,31 @@ void RecorderManager::OpenNextFile(int64_t frame_us) {
         return;
     }
 
-    if (file_number_ == 0) {
-        base_start_us_ = frame_us;
-    }
     // Start() has already opened the first file of an on-demand recording.
     if (file_number_ > 0 || !is_recording_) {
         CloseCurrentFile();
         OpenFile();
     }
+    const int64_t duration_us = config.file_duration * 1000000LL;
+    // The files that a gap skipped are not made up for.
+    if (file_number_ == 0 || frame_us >= next_file_due_us_ + duration_us) {
+        base_start_us_ = frame_us;
+        file_number_ = 0;
+    }
     ++file_number_;
-    next_file_due_us_ = base_start_us_ + file_number_ * (int64_t)config.file_duration * 1000000LL;
+    next_file_due_us_ = base_start_us_ + file_number_ * duration_us;
+}
+
+// Finishes the file of a lost camera. The next frame opens a new one.
+void RecorderManager::CloseStalledFile() {
+    std::lock_guard<std::mutex> lock(file_mtx_);
+    if (!is_recording_ ||
+        std::chrono::steady_clock::now() - last_frame_at_.load() < kCheckInterval) {
+        return;
+    }
+    CloseCurrentFile();
+    file_number_ = 0;
+    next_file_due_us_ = 0;
 }
 
 // After the first frame, when the size and rate are known.
@@ -198,6 +216,7 @@ void RecorderManager::SubscribeVideoSource() {
     video_subscription_ = video_src_->Subscribe(
         [this](V4L2FrameBufferRef buffer) {
             has_video_ = true;
+            last_frame_at_ = std::chrono::steady_clock::now();
             // Files are opened and closed by the rotation thread, never by this one.
             int64_t frame_us = ToMicroseconds(buffer->timestamp());
             if (frame_us >= next_file_due_us_) {
@@ -344,7 +363,6 @@ void RecorderManager::OpenFile() {
 
 void RecorderManager::CloseCurrentFile() {
     is_recording_ = false;
-    current_filepath_.clear();
 
     if (video_recorder) {
         video_recorder->Stop();
@@ -376,6 +394,7 @@ void RecorderManager::CloseCurrentFile() {
 void RecorderManager::Stop() {
     std::lock_guard<std::mutex> lock(file_mtx_);
     CloseCurrentFile();
+    current_filepath_.clear();
 
     file_number_ = 0;
     next_file_due_us_ = auto_start_ ? 0 : kNoFileDue;
@@ -402,7 +421,7 @@ std::string RecorderManager::current_filepath() const {
     return current_filepath_;
 }
 
-bool RecorderManager::is_recording() const { return is_recording_.load(); }
+bool RecorderManager::is_recording() const { return next_file_due_us_ != kNoFileDue; }
 
 void RecorderManager::MakePreviewImage(std::string path) {
     // Weak, so the camera can stop meanwhile.
