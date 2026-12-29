@@ -320,8 +320,6 @@ int LibcameraCapturer::height(int stream_idx) const { return StreamAt(stream_idx
 
 bool LibcameraCapturer::has_sub_stream() const { return num_streams_ > 1; }
 
-uint32_t LibcameraCapturer::format() const { return format_; }
-
 bool LibcameraCapturer::SetControls(int key, double value) {
     auto control = ToControlValue(camera_->controls(), key, value);
     if (!control) {

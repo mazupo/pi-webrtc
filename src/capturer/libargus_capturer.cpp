@@ -325,8 +325,6 @@ int LibargusCapturer::width(int stream_idx) const { return StreamAt(stream_idx).
 
 int LibargusCapturer::height(int stream_idx) const { return StreamAt(stream_idx).height(); }
 
-uint32_t LibargusCapturer::format() const { return V4L2_PIX_FMT_NV12; }
-
 webrtc::scoped_refptr<webrtc::I420BufferInterface> LibargusCapturer::GetI420Frame(int stream_idx) {
     return StreamAt(stream_idx).GetI420Frame();
 }

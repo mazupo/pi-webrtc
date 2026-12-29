@@ -21,7 +21,6 @@ class V4L2Capturer : public VideoCapturer {
     int fps() const override;
     int width(int stream_idx = 0) const override;
     int height(int stream_idx = 0) const override;
-    uint32_t format() const override;
 
     bool SetControls(int key, double value) override;
 

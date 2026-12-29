@@ -26,7 +26,6 @@ int main(int argc, char *argv[]) {
     }
 
     auto capturer = RtspCapturer::Create(config);
-    int report_every = std::max(capturer->fps(), 1);
     std::atomic<int> frames{0};
     std::atomic<std::chrono::steady_clock::rep> first_frame{0};
     std::atomic<bool> dma_frames{false};
@@ -38,7 +37,7 @@ int main(int argc, char *argv[]) {
                 first_frame = std::chrono::steady_clock::now().time_since_epoch().count();
                 dma_frames = frame_buffer->GetDmaFd() >= 0;
             }
-            if (n % report_every != 1) {
+            if (n % std::max(capturer->fps(), 2) != 1) {
                 return;
             }
             auto i420 = frame_buffer->ToI420();

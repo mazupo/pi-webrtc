@@ -168,8 +168,8 @@ std::unique_ptr<RecorderManager> RecorderManager::Create(std::shared_ptr<FrameSo
     instance->next_file_due_us_ = auto_start ? 0 : kNoFileDue;
 
     if (video_src) {
-        instance->CreateVideoRecorder(video_src);
-        instance->SubscribeVideoSource(video_src);
+        instance->video_src_ = video_src;
+        instance->SubscribeVideoSource();
     }
     if (audio_src) {
         instance->CreateAudioRecorder(audio_src);
@@ -238,14 +238,14 @@ void RecorderManager::OpenNextFile(int64_t frame_us) {
     next_file_due_us_ = base_start_us_ + file_number_ * (int64_t)config.file_duration * 1000000LL;
 }
 
-void RecorderManager::CreateVideoRecorder(std::shared_ptr<FrameSource> capturer) {
-    video_src_ = capturer;
-    fps = capturer->fps();
-    width = capturer->width(config.stream_idx);
-    height = capturer->height(config.stream_idx);
-    if (config.type != RecordType::Snapshot) {
-        video_recorder = VideoRecorder::Create(width, height, fps, config.hw_accel);
-    }
+// After the first frame, when the size and rate are known.
+void RecorderManager::CreateVideoRecorder() {
+    video_recorder = VideoRecorder::Create(video_src_->width(config.stream_idx),
+                                           video_src_->height(config.stream_idx), video_src_->fps(),
+                                           config.hw_accel);
+    video_recorder->OnPacketed([this](AVPacket *pkt) {
+        this->WriteIntoFile(pkt);
+    });
 }
 
 void RecorderManager::CreateAudioRecorder(std::shared_ptr<AudioCapturer> audio_src) {
@@ -263,13 +263,15 @@ RecorderManager::RecorderManager(RecorderConfig config)
       fmt_ctx(nullptr),
       auto_start_(true),
       header_written_(false),
+      has_video_(false),
       is_recording_(false),
       record_path(config.path),
       next_file_due_us_(0) {}
 
-void RecorderManager::SubscribeVideoSource(std::shared_ptr<FrameSource> video_src) {
-    video_subscription_ = video_src->Subscribe(
+void RecorderManager::SubscribeVideoSource() {
+    video_subscription_ = video_src_->Subscribe(
         [this](V4L2FrameBufferRef buffer) {
+            has_video_ = true;
             // Files are opened and closed by the rotation thread, never by this one.
             int64_t frame_us = ToMicroseconds(buffer->timestamp());
             if (frame_us >= next_file_due_us_) {
@@ -281,12 +283,6 @@ void RecorderManager::SubscribeVideoSource(std::shared_ptr<FrameSource> video_sr
             }
         },
         config.stream_idx);
-
-    if (video_recorder) {
-        video_recorder->OnPacketed([this](AVPacket *pkt) {
-            this->WriteIntoFile(pkt);
-        });
-    }
 }
 
 void RecorderManager::SubscribeAudioSource(std::shared_ptr<AudioCapturer> audio_src) {
@@ -347,14 +343,18 @@ void RecorderManager::WriteIntoFile(AVPacket *pkt) {
     }
 }
 
-void RecorderManager::Start() {
+bool RecorderManager::Start() {
     std::lock_guard<std::mutex> lock(file_mtx_);
+    if (video_src_ && !has_video_) {
+        return false;
+    }
     OpenFile();
     if (is_recording_) {
         // The first frame anchors the file timeline.
         file_number_ = 0;
         next_file_due_us_ = 0;
     }
+    return is_recording_;
 }
 
 void RecorderManager::OpenFile() {
@@ -364,6 +364,9 @@ void RecorderManager::OpenFile() {
     current_filepath_ = new_file.GetFullPath();
 
     if (config.type != RecordType::Snapshot) {
+        if (video_src_ && !video_recorder) {
+            CreateVideoRecorder();
+        }
         std::lock_guard<std::mutex> lock(ctx_mux);
         if (avformat_alloc_output_context2(&fmt_ctx, nullptr, CONTAINER_FORMAT,
                                            current_filepath_.c_str()) < 0) {

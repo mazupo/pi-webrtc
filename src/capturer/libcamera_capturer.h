@@ -25,7 +25,6 @@ class LibcameraCapturer : public VideoCapturer {
     int width(int stream_idx = 0) const override;
     int height(int stream_idx = 0) const override;
     bool has_sub_stream() const override;
-    uint32_t format() const override;
 
     bool SetControls(int key, double value) override;
 
