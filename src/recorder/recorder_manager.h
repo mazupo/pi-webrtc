@@ -21,6 +21,7 @@ extern "C" {
 
 class RecorderManager {
   public:
+    // Null if the recording folder cannot be created.
     static std::unique_ptr<RecorderManager> Create(std::shared_ptr<FrameSource> video_src,
                                                    std::shared_ptr<AudioCapturer> audio_src,
                                                    RecorderConfig config, bool auto_start = true);

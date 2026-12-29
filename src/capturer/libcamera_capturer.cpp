@@ -100,6 +100,20 @@ std::optional<libcamera::ControlValue> ToControlValue(const libcamera::ControlIn
     }
 }
 
+// libcamera allows one manager per process, so all cameras share it. It stops with the last one.
+std::shared_ptr<libcamera::CameraManager> SharedCameraManager() {
+    static std::weak_ptr<libcamera::CameraManager> shared;
+    auto manager = shared.lock();
+    if (!manager) {
+        manager = std::make_shared<libcamera::CameraManager>();
+        if (manager->start() != 0) {
+            throw std::runtime_error("Failed to start camera manager");
+        }
+        shared = manager;
+    }
+    return manager;
+}
+
 } // namespace
 
 std::shared_ptr<LibcameraCapturer> LibcameraCapturer::Create(VideoCaptureConfig config) {
@@ -147,16 +161,10 @@ LibcameraCapturer::~LibcameraCapturer() {
         camera_->release();
         camera_.reset();
     }
-    cm_->stop();
 }
 
 void LibcameraCapturer::InitCamera() {
-    cm_ = std::make_unique<libcamera::CameraManager>();
-    int ret = cm_->start();
-    if (ret) {
-        throw std::runtime_error("Failed to start camera manager");
-    }
-
+    cm_ = SharedCameraManager();
     auto cameras = cm_->cameras();
     if (cameras.size() == 0) {
         throw std::runtime_error("No camera is available via libcamera.");

@@ -54,7 +54,7 @@ class LibcameraCapturer : public VideoCapturer {
     bool is_controls_updated_;
     std::atomic<bool> stopping_;
 
-    std::unique_ptr<libcamera::CameraManager> cm_;
+    std::shared_ptr<libcamera::CameraManager> cm_;
     std::shared_ptr<libcamera::Camera> camera_;
     std::unique_ptr<libcamera::CameraConfiguration> camera_config_;
     std::unique_ptr<libcamera::FrameBufferAllocator> allocator_;

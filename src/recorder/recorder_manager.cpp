@@ -7,7 +7,6 @@
 #include <limits>
 #include <mutex>
 #include <optional>
-#include <sstream>
 #include <sys/statvfs.h>
 #include <thread>
 #include <utility>
@@ -18,8 +17,8 @@ extern "C" {
 
 #include "codecs/jpeg/libjpeg_encoder.h"
 #include "common/logging.h"
-#include "common/utils.h"
 #include "common/v4l2_frame_buffer.h"
+#include "recorder/media_files.h"
 
 namespace fs = std::filesystem;
 
@@ -28,13 +27,11 @@ namespace {
 // next_file_due_us_ of a recorder that is waiting for Start().
 constexpr int64_t kNoFileDue = std::numeric_limits<int64_t>::max();
 
-int64_t ToMicroseconds(const timeval &tv) { return (int64_t)tv.tv_sec * 1000000LL + tv.tv_usec; }
+constexpr unsigned long MIN_FREE_BYTE = 400 * 1024 * 1024;
+// A file written this recently may still be open.
+constexpr auto kStillWritten = std::chrono::seconds(10);
 
-std::string PrefixZero(int src, int digits) {
-    std::string str = std::to_string(src);
-    std::string n_zero(digits - str.length(), '0');
-    return n_zero + str;
-}
+int64_t ToMicroseconds(const timeval &tv) { return (int64_t)tv.tv_sec * 1000000LL + tv.tv_usec; }
 
 bool CheckDriveSpace(const std::string &file_path, unsigned long min_free_byte) {
     struct statvfs stat;
@@ -44,124 +41,54 @@ bool CheckDriveSpace(const std::string &file_path, unsigned long min_free_byte) 
     return (stat.f_bsize * stat.f_bavail) >= min_free_byte;
 }
 
-void RotateFiles(const std::string &folder_path) {
-    fs::path oldest_date_folder;
-    for (const auto &entry : fs::directory_iterator(folder_path)) {
-        if (entry.is_directory() &&
-            (oldest_date_folder.empty() || entry.path() < oldest_date_folder)) {
-            oldest_date_folder = entry.path();
+// Deletes the oldest recording, or a folder without one.
+void RotateFiles(const std::vector<std::string> &folders) {
+    for (const fs::path path : media_files::FindOldest(folders)) {
+        if (fs::is_directory(path)) {
+            fs::remove_all(path);
+            INFO_PRINT("Deleted empty folder: %s", path.c_str());
+            continue;
         }
-    }
-
-    if (oldest_date_folder.empty()) {
-        return;
-    }
-
-    fs::path oldest_hour_folder;
-    for (const auto &hour_entry : fs::directory_iterator(oldest_date_folder)) {
-        if (hour_entry.is_directory() &&
-            (oldest_hour_folder.empty() || hour_entry.path() < oldest_hour_folder)) {
-            oldest_hour_folder = hour_entry.path();
+        if (fs::file_time_type::clock::now() - fs::last_write_time(path) < kStillWritten) {
+            continue;
         }
-    }
-
-    try {
-        if (oldest_hour_folder.empty()) {
-            fs::remove_all(oldest_date_folder);
-            INFO_PRINT("Deleted empty date folder: %s", oldest_date_folder.string().c_str());
-            return;
-        }
-        fs::path oldest_file;
-        for (const auto &file : fs::directory_iterator(oldest_hour_folder)) {
-            if (file.is_regular_file()) {
-                const auto &ext = file.path().extension();
-                if (ext == ".mp4" || ext == ".jpg") {
-                    if (oldest_file.empty() || file.path().filename() < oldest_file.filename()) {
-                        oldest_file = file.path();
-                    }
-                }
-            }
-        }
-
-        if (oldest_file.empty()) {
-            fs::remove_all(oldest_hour_folder);
-            INFO_PRINT("Deleted empty hour folder: %s", oldest_hour_folder.string().c_str());
-            return;
-        }
-
-        fs::remove(oldest_file);
-        INFO_PRINT("Deleted file: %s", oldest_file.string().c_str());
-
-        fs::path counterpart = oldest_file;
-        counterpart.replace_extension(oldest_file.extension() == ".mp4" ? ".jpg" : ".mp4");
-        if (fs::remove(counterpart)) {
-            INFO_PRINT("Deleted counterpart file: %s", counterpart.string().c_str());
-        }
-
-        // clean up empty folders
-        if (fs::is_empty(oldest_hour_folder)) {
-            fs::remove(oldest_hour_folder);
-            INFO_PRINT("Deleted empty hour folder: %s", oldest_hour_folder.string().c_str());
-
-            if (fs::is_empty(oldest_date_folder)) {
-                fs::remove(oldest_date_folder);
-                INFO_PRINT("Deleted empty date folder: %s", oldest_date_folder.string().c_str());
-            }
-        }
-    } catch (const fs::filesystem_error &e) {
-        ERROR_PRINT("Error while deleting: %s", e.what());
+        fs::remove(path);
+        INFO_PRINT("Deleted file: %s", path.c_str());
+        // Only if they are empty now.
+        std::error_code ec;
+        fs::remove(path.parent_path(), ec);
+        fs::remove(path.parent_path().parent_path(), ec);
     }
 }
 
-/* Builds a timestamped `<root>/<date>/<hour>/<YYYYMMDD_HHMMSS>.<ext>` path. */
-class FileInfo {
-    std::string root;
-    std::string date;
-    std::string hour;
-    std::string filename;
-    std::string extension;
-
-  public:
-    FileInfo(const std::string &root, const std::string &extension = "mp4")
-        : root(root),
-          extension(extension) {
-        time_t now = time(0);
-        tm ltm_buf{};
-        localtime_r(&now, &ltm_buf);
-        tm *ltm = &ltm_buf;
-
-        std::string year = PrefixZero(1900 + ltm->tm_year, 4);
-        std::string month = PrefixZero(1 + ltm->tm_mon, 2);
-        std::string day = PrefixZero(ltm->tm_mday, 2);
-        std::string hour = PrefixZero(ltm->tm_hour, 2);
-        std::string min = PrefixZero(ltm->tm_min, 2);
-        std::string sec = PrefixZero(ltm->tm_sec, 2);
-
-        std::stringstream filenameStream;
-        filenameStream << year << month << day << "_" << hour << min << sec;
-        filenameStream >> filename;
-
-        date = year + month + day;
-        this->hour = hour;
+// True if the disk was full. Deletes one old recording then.
+bool MakeSpace(const RecorderConfig &config) {
+    static std::mutex mutex; // the recorders share the folders
+    std::lock_guard<std::mutex> lock(mutex);
+    if (CheckDriveSpace(config.path, MIN_FREE_BYTE)) {
+        return false;
     }
-
-    std::string GetFullPath() const {
-        return fs::path(root) / fs::path(date) / fs::path(hour) / (filename + "." + extension);
+    try {
+        RotateFiles(config.rotated_paths);
+    } catch (const fs::filesystem_error &e) {
+        ERROR_PRINT("Error while deleting: %s", e.what());
     }
-
-    std::string GetFolderPath() const { return fs::path(root) / fs::path(date) / fs::path(hour); }
-};
+    return true;
+}
 
 } // namespace
 
 const int ROTATION_PERIOD = 60;
-const unsigned long MIN_FREE_BYTE = 400 * 1024 * 1024;
 const char *CONTAINER_FORMAT = "mp4";
 const char *PREVIEW_IMAGE_EXTENSION = ".jpg";
 
 std::unique_ptr<RecorderManager> RecorderManager::Create(std::shared_ptr<FrameSource> video_src,
                                                          std::shared_ptr<AudioCapturer> audio_src,
                                                          RecorderConfig config, bool auto_start) {
+    if (!media_files::CreateFolder(config.path)) {
+        return nullptr;
+    }
+
     auto instance = std::make_unique<RecorderManager>(config);
     instance->auto_start_ = auto_start;
     // An auto-start recorder opens its first file at the first frame.
@@ -177,6 +104,8 @@ std::unique_ptr<RecorderManager> RecorderManager::Create(std::shared_ptr<FrameSo
     }
 
     instance->StartRotationThread();
+    DEBUG_PRINT("%s recorder is ready in %s", auto_start ? "Background" : "On-demand",
+                config.path.c_str());
 
     return instance;
 }
@@ -185,10 +114,7 @@ void RecorderManager::StartRotationThread() {
     rotation_thread_ = std::thread([this]() {
         while (true) {
             // Delete one file per pass, so a due file never waits behind a long cleanup.
-            bool low_space = !CheckDriveSpace(config.path, MIN_FREE_BYTE);
-            if (low_space) {
-                RotateFiles(config.path);
-            }
+            const bool low_space = MakeSpace(config);
 
             std::optional<int64_t> frame_us;
             {
@@ -358,10 +284,8 @@ bool RecorderManager::Start() {
 }
 
 void RecorderManager::OpenFile() {
-    FileInfo new_file(record_path, CONTAINER_FORMAT);
-    auto folder = new_file.GetFolderPath();
-    utils::CreateFolder(folder);
-    current_filepath_ = new_file.GetFullPath();
+    current_filepath_ = media_files::NewFilePath(record_path, CONTAINER_FORMAT);
+    media_files::CreateFolder(fs::path(current_filepath_).parent_path());
 
     if (config.type != RecordType::Snapshot) {
         if (video_src_ && !video_recorder) {

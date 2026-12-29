@@ -4,7 +4,6 @@ set(COMMON_FILES
     ${PROJECT_SOURCE_DIR}/latency_tracer.cpp
     ${PROJECT_SOURCE_DIR}/network_monitor.cpp
     ${PROJECT_SOURCE_DIR}/v4l2_frame_buffer.cpp
-    ${PROJECT_SOURCE_DIR}/utils.cpp
     ${PROJECT_SOURCE_DIR}/worker.cpp
 )
 
@@ -23,7 +22,6 @@ endif()
 # Use libyuv in libwebrtc.a
 target_link_libraries(${PROJECT_NAME}
     ${WEBRTC_LIBRARY}
-    uuid
 )
 
 # v4l2_frame_buffer.cpp reads libargus DMA buffers through NvBufSurface

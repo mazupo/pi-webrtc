@@ -41,6 +41,7 @@ class JetsonVideoEncoder : public webrtc::VideoEncoder {
     std::atomic<webrtc::EncodedImageCallback *> callback_;
     std::optional<webrtc::VideoPlayoutDelay> playout_delay_;
     std::unique_ptr<JetsonEncoder> encoder_;
+    bool adaptive_;
     std::vector<webrtc::VideoEncoder::ResolutionBitrateLimits> bitrate_limits_;
 
     virtual void SendFrame(const webrtc::VideoFrame &frame, V4L2Buffer &encoded_buffer);

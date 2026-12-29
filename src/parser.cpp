@@ -9,6 +9,8 @@
 #include <chrono>
 #include <cstdint>
 #include <linux/videodev2.h>
+#include <regex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -166,7 +168,7 @@ inline int ParseEnum(const std::unordered_map<std::string, int> table, const std
 
 #if defined(USE_LIBCAMERA_CAPTURE)
 // The libcamera options as controls, for the process or for one camera of a list.
-static void ParseCameraControls(AppConfig &args) {
+static void ParseCameraControls(CameraConfig &args) {
     args.video.controls.sharpness = std::clamp(args.video.controls.sharpness, 0.0f, 15.99f);
     args.video.controls.contrast = std::clamp(args.video.controls.contrast, 0.0f, 15.99f);
     args.video.controls.brightness = std::clamp(args.video.controls.brightness, -1.0f, 1.0f);
@@ -210,6 +212,149 @@ static void ParseCameraControls(AppConfig &args) {
     }
 }
 #endif
+
+// Which stream the recorder and WebRTC read.
+static void ParseStreamSources(CameraConfig &args) {
+    args.recorder.stream_idx = ParseEnum(stream_source_table, args.record_source);
+    args.live_stream_idx = ParseEnum(stream_source_table, args.webrtc_source);
+
+    if (args.video.sub_width <= 0 || args.video.sub_height <= 0) {
+        if (args.recorder.stream_idx != 0 || args.live_stream_idx != 0) {
+            INFO_PRINT("No sub-stream configured, reading both consumers from the main stream.");
+        }
+        args.video.num_streams = 1;
+        args.recorder.stream_idx = 0;
+        args.live_stream_idx = 0;
+        return;
+    }
+
+    args.video.num_streams = 2;
+    if (args.video.sub_width > args.video.width || args.video.sub_height > args.video.height) {
+        args.video.sub_width = args.video.width;
+        args.video.sub_height = args.video.height;
+        INFO_PRINT("Sub stream resolution should not be larger than main stream. Set to %dx%d",
+                   args.video.sub_width, args.video.sub_height);
+    }
+}
+
+// Bitrates that are not given come from the size and the frame rate of the live stream.
+static void ParseBitrates(CameraConfig &args, bool no_adaptive) {
+    const bool sub = args.live_stream_idx == 1;
+    const double pixels = static_cast<double>(sub ? args.video.sub_width : args.video.width) *
+                          (sub ? args.video.sub_height : args.video.height);
+
+    // WebRTC's defaults lock an adaptive stream at a low resolution: below 500 kbps it scales
+    // anything over VGA down before the first frame, and its max caps at 2500 whatever the fps.
+    if (!no_adaptive && args.max_bitrate <= 0) {
+        const int bpp_kbps =
+            static_cast<int>(pixels * args.video.fps * kAdaptiveBitsPerPixel / 1000);
+        args.max_bitrate = std::max(kAdaptiveMinMaxBitrateKbps, bpp_kbps);
+    }
+#if defined(USE_JETSON_HW_ENCODER)
+    if (args.video.hw_accel && no_adaptive && args.min_bitrate <= 0) {
+        const double frame_bits = std::max(pixels * kJetsonMinBitsPerPixel, kJetsonMinFrameBits);
+        args.min_bitrate = static_cast<int>(frame_bits * args.video.fps / 1000);
+    }
+#endif
+    if (!no_adaptive && args.start_bitrate <= 0) {
+        args.start_bitrate = std::max(kAdaptiveStartBitrateKbps, args.min_bitrate);
+    }
+
+    // BitrateSettings is rejected outright unless 0 <= min <= start <= max, so an inconsistent
+    // pair is pulled into range rather than silently disabling every bound.
+    if (args.max_bitrate > 0) {
+        args.start_bitrate = std::min(args.start_bitrate, args.max_bitrate);
+        args.min_bitrate = std::min(args.min_bitrate, args.max_bitrate);
+    }
+    if (args.start_bitrate > 0) {
+        args.min_bitrate = std::min(args.min_bitrate, args.start_bitrate);
+    }
+    if (args.min_bitrate > 0 || args.start_bitrate > 0 || args.max_bitrate > 0) {
+        INFO_PRINT("Video bitrate: min %d, start %d, max %d kbps (0 keeps WebRTC's default).",
+                   args.min_bitrate, args.start_bitrate, args.max_bitrate);
+    }
+}
+
+static void ParseCamera(CameraConfig &args, bool no_adaptive) {
+#if defined(USE_LIBCAMERA_CAPTURE)
+    ParseCameraControls(args);
+#endif
+    ParseStreamSources(args);
+    Parser::ParseDevice(args);
+    ParseBitrates(args, no_adaptive);
+}
+
+// Each camera in the list starts from the global options.
+static std::vector<CameraConfig> ParseCameras(const YAML::Node &list, const AppConfig &args) {
+    static const std::regex alias_pattern("[A-Za-z0-9_-]{1,32}");
+    std::vector<CameraConfig> cameras;
+    std::set<std::string> aliases;
+
+    for (const auto &item : list) {
+        CameraConfig camera = args;
+        const auto set = [&item]<typename T>(const char *key, T &field) {
+            if (item[key]) {
+                field = item[key].as<T>();
+            }
+        };
+        set("alias", camera.alias);
+        set("webrtc", camera.enable_webrtc);
+        set("record", camera.enable_record);
+        set("camera", camera.camera);
+        set("v4l2-format", camera.v4l2_format);
+        set("fps", camera.video.fps);
+        set("width", camera.video.width);
+        set("height", camera.video.height);
+        set("rotation", camera.video.rotation);
+        set("sub-width", camera.video.sub_width);
+        set("sub-height", camera.video.sub_height);
+        set("record-source", camera.record_source);
+        set("webrtc-source", camera.webrtc_source);
+#if defined(USE_LIBCAMERA_CAPTURE)
+        set("sharpness", camera.video.controls.sharpness);
+        set("contrast", camera.video.controls.contrast);
+        set("brightness", camera.video.controls.brightness);
+        set("saturation", camera.video.controls.saturation);
+        set("ev", camera.video.controls.ev);
+        set("shutter", camera.shutter_);
+        set("gain", camera.video.controls.gain);
+        set("metering", camera.ae_metering);
+        set("exposure", camera.exposure);
+        set("awb", camera.awb);
+        set("awbgains", camera.awbgains);
+        set("denoise", camera.denoise);
+        set("autofocus-mode", camera.autofocus_mode);
+        set("autofocus-range", camera.af_range);
+        set("autofocus-speed", camera.af_speed);
+        set("autofocus-window", camera.af_window);
+        set("lens-position", camera.lens_position_);
+#endif
+        ParseCamera(camera, args.encoder.no_adaptive);
+
+        if (camera.alias.empty()) {
+            camera.alias = "cam" + std::to_string(cameras.size());
+        }
+        // Also the recording folder and the WHEP path, where `sessions` is taken.
+        if (!std::regex_match(camera.alias, alias_pattern) || camera.alias == "sessions") {
+            throw std::runtime_error("Camera alias '" + camera.alias +
+                                     "' must be 1-32 letters, digits, '-' or '_', and not "
+                                     "'sessions'.");
+        }
+        if (!aliases.insert(camera.alias).second) {
+            throw std::runtime_error("Camera alias '" + camera.alias +
+                                     "' is used by more than one camera.");
+        }
+
+        if (!camera.recorder.path.empty()) {
+            camera.recorder.path += camera.alias + "/";
+        }
+        if (!camera.record_ondemand_path.empty()) {
+            camera.record_ondemand_path += camera.alias + "/";
+        }
+        cameras.push_back(std::move(camera));
+    }
+    return cameras;
+}
 
 void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
     bpo::options_description opts("Options");
@@ -300,17 +445,17 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
             "Set the quality of the snapshot and thumbnail images in range 0 to 100.")
         ("peer-timeout", bpo::value<int>(&args.peer_timeout)->default_value(args.peer_timeout),
             "The connection timeout (in seconds) after receiving a remote offer")
-        ("max-bitrate", bpo::value<int>(&args.encoder.max_bitrate)->default_value(args.encoder.max_bitrate),
-            "Maximum video bitrate (kbps). 0: 0.08 bpp with adaptive scaling (~10 Mbps at 1080p60, "
-            "min. 2.5 Mbps), or 2.5 Mbps with --no-adaptive.")
+        ("max-bitrate", bpo::value<int>(&args.max_bitrate)->default_value(args.max_bitrate),
+            "Maximum video bitrate of each camera (kbps). 0: 0.08 bpp with adaptive scaling "
+            "(~10 Mbps at 1080p60, min. 2.5 Mbps), or 2.5 Mbps with --no-adaptive.")
         ("start-bitrate", bpo::value<int>(&args.start_bitrate)->default_value(args.start_bitrate),
-            "Initial bandwidth estimate (kbps). 0: 1 Mbps with adaptive scaling, or 300 kbps with "
-            "--no-adaptive, but never below --min-bitrate. Below 500 kbps, sources above VGA may be "
-            "downscaled permanently.")
+            "Initial bandwidth estimate for each camera (kbps). 0: 1 Mbps with adaptive scaling, or "
+            "300 kbps with --no-adaptive, but never below --min-bitrate. Below 500 kbps, sources "
+            "above VGA may be downscaled permanently.")
         ("min-bitrate", bpo::value<int>(&args.min_bitrate)->default_value(args.min_bitrate),
-            "Floor (in kbps) for the bandwidth estimate and the video bitrate. 0: WebRTC's default, "
-            "except on Jetson with --hw-accel and --no-adaptive, where it keeps the encoder from "
-            "freezing.")
+            "Floor (in kbps) for the bandwidth estimate and the video bitrate of each camera. "
+            "0: WebRTC's default, except on Jetson with --hw-accel and --no-adaptive, where it keeps "
+            "the encoder from freezing.")
         ("hw-accel", bpo::bool_switch(&args.hw_accel)->default_value(args.hw_accel),
             "Enable hardware acceleration by sharing DMA buffers between the decoder, "
             "scaler, and encoder to reduce CPU usage.")
@@ -382,6 +527,7 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
     // clang-format on
 
     bpo::variables_map vm;
+    YAML::Node yaml;
     try {
         // Store CLI arguments first so they take priority over config file values
         bpo::store(bpo::parse_command_line(argc, argv, opts), vm);
@@ -389,7 +535,7 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
         // Load YAML config file if --config was provided
         const std::string config_path = vm["config"].as<std::string>();
         if (!config_path.empty()) {
-            YAML::Node yaml = YAML::LoadFile(config_path);
+            yaml = YAML::LoadFile(config_path);
             if (!yaml.IsMap()) {
                 ERROR_PRINT("Config file '%s' must be a YAML mapping.", config_path.c_str());
                 exit(1);
@@ -440,28 +586,6 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
             ERROR_PRINT("Unknown --scalability-mode: %s", args.encoder.scalability_mode.c_str());
             exit(1);
         }
-    }
-
-    if (args.video.sub_height > 0 && args.video.sub_width > 0) {
-        if (args.video.sub_width > args.video.width || args.video.sub_height > args.video.height) {
-            args.video.sub_width = args.video.width;
-            args.video.sub_height = args.video.height;
-            INFO_PRINT("Sub stream resolution should not be larger than main stream. Set to %dx%d",
-                       args.video.sub_width, args.video.sub_height);
-        }
-        args.video.num_streams += 1;
-        args.recorder.stream_idx = ParseEnum(stream_source_table, args.record_source);
-        args.live_stream_idx = ParseEnum(stream_source_table, args.webrtc_source);
-    } else {
-        // Validate the values even though there is nothing to select between, so a typo is
-        // still reported rather than silently falling back to the main stream.
-        ParseEnum(stream_source_table, args.record_source);
-        ParseEnum(stream_source_table, args.webrtc_source);
-        if (args.record_source != "main" || args.webrtc_source != "main") {
-            INFO_PRINT("No sub-stream configured, reading both consumers from the main stream.");
-        }
-        args.recorder.stream_idx = 0;
-        args.live_stream_idx = 0;
     }
 
     if (args.uid.empty()) {
@@ -556,7 +680,6 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
     if (args.tuning_file != "-") {
         setenv("LIBCAMERA_RPI_TUNING_FILE", args.tuning_file.c_str(), 1);
     }
-    ParseCameraControls(args);
 #endif
 
     if (args.enable_gamepad) {
@@ -573,40 +696,6 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
             std::clamp(args.encoder.min_playout_delay_ms, 0, args.encoder.max_playout_delay_ms);
     }
 
-    const bool sub = args.live_stream_idx == 1;
-    const double pixels = static_cast<double>(sub ? args.video.sub_width : args.video.width) *
-                          (sub ? args.video.sub_height : args.video.height);
-
-    // WebRTC's defaults lock an adaptive stream at a low resolution: below 500 kbps it scales
-    // anything over VGA down before the first frame, and its max caps at 2500 whatever the fps.
-    if (!args.encoder.no_adaptive && args.encoder.max_bitrate <= 0) {
-        const int bpp_kbps = static_cast<int>(pixels * args.fps * kAdaptiveBitsPerPixel / 1000);
-        args.encoder.max_bitrate = std::max(kAdaptiveMinMaxBitrateKbps, bpp_kbps);
-    }
-#if defined(USE_JETSON_HW_ENCODER)
-    if (args.hw_accel && args.encoder.no_adaptive && args.min_bitrate <= 0) {
-        const double frame_bits = std::max(pixels * kJetsonMinBitsPerPixel, kJetsonMinFrameBits);
-        args.min_bitrate = static_cast<int>(frame_bits * args.fps / 1000);
-    }
-#endif
-    if (!args.encoder.no_adaptive && args.start_bitrate <= 0) {
-        args.start_bitrate = std::max(kAdaptiveStartBitrateKbps, args.min_bitrate);
-    }
-
-    // BitrateSettings is rejected outright unless 0 <= min <= start <= max, so an inconsistent
-    // pair is pulled into range rather than silently disabling every bound.
-    if (args.encoder.max_bitrate > 0) {
-        args.start_bitrate = std::min(args.start_bitrate, args.encoder.max_bitrate);
-        args.min_bitrate = std::min(args.min_bitrate, args.encoder.max_bitrate);
-    }
-    if (args.start_bitrate > 0) {
-        args.min_bitrate = std::min(args.min_bitrate, args.start_bitrate);
-    }
-    if (args.min_bitrate > 0 || args.start_bitrate > 0 || args.encoder.max_bitrate > 0) {
-        INFO_PRINT("Video bitrate: min %d, start %d, max %d kbps (0 keeps WebRTC's default).",
-                   args.min_bitrate, args.start_bitrate, args.encoder.max_bitrate);
-    }
-
     args.recorder.type = ParseEnum(record_type_table, args.record_type_str);
     args.record_mode = ParseEnum(record_mode_table, args.record_mode_str);
 
@@ -619,14 +708,24 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
         args.record_ondemand_path += '/';
     }
 
-    ParseDevice(args);
     CopySharedOptions(args);
+
+    if (yaml.IsMap() && yaml["cameras"].IsSequence()) {
+        args.cameras = ParseCameras(yaml["cameras"], args);
+    }
+    if (args.cameras.empty()) {
+        ParseCamera(args, args.encoder.no_adaptive);
+        args.cameras = {args};
+    }
+    for (const auto &camera : args.cameras) {
+        args.encoder.max_bitrate = std::max(args.encoder.max_bitrate, camera.max_bitrate);
+        args.encoder.fps = std::max(args.encoder.fps, camera.video.fps);
+    }
 }
 
 void Parser::CopySharedOptions(AppConfig &args) {
     args.video.fps = args.fps;
     args.video.hw_accel = args.hw_accel;
-    args.encoder.fps = args.fps;
     args.encoder.hw_accel = args.hw_accel;
     args.recorder.hw_accel = args.hw_accel;
     args.mqtt.uid = args.uid;
@@ -634,7 +733,7 @@ void Parser::CopySharedOptions(AppConfig &args) {
     args.sfu.no_audio = args.no_audio;
 }
 
-void Parser::ParseDevice(AppConfig &args) {
+void Parser::ParseDevice(CameraConfig &args) {
     args.video.camera = args.camera;
     if (args.camera.rfind("rtsp://", 0) == 0 || args.camera.rfind("rtsps://", 0) == 0) {
         args.camera_source = CameraSource::Rtsp;

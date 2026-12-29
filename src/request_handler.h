@@ -18,11 +18,12 @@ class VideoCapturer;
 class RequestHandler : public RequestSink {
   public:
     static std::unique_ptr<RequestHandler> Create(std::shared_ptr<VideoCapturer> camera,
-                                                  int stream_idx, std::string record_path,
-                                                  std::string ondemand_path);
+                                                  int stream_idx,
+                                                  std::vector<std::string> record_paths,
+                                                  std::vector<std::string> ondemand_paths);
 
-    RequestHandler(std::shared_ptr<VideoCapturer> camera, int stream_idx, std::string record_path,
-                   std::string ondemand_path);
+    RequestHandler(std::shared_ptr<VideoCapturer> camera, int stream_idx,
+                   std::vector<std::string> record_paths, std::vector<std::string> ondemand_paths);
 
     void SetOnDemandRecorder(std::shared_ptr<RecorderManager> recorder);
     void OnRequest(const protocol::Request &request, const Answer &answer) override;
@@ -39,10 +40,10 @@ class RequestHandler : public RequestSink {
     void StartRecording(const Answer &answer);
     void StopRecording(const Answer &answer);
 
-    std::shared_ptr<VideoCapturer> camera_;
+    std::shared_ptr<VideoCapturer> camera_; // the first one
     int stream_idx_;
-    std::string record_path_;
-    std::string ondemand_path_;
+    std::vector<std::string> record_paths_;
+    std::vector<std::string> ondemand_paths_;
     std::weak_ptr<RecorderManager> ondemand_recorder_;
 
     // Used only on thread_.

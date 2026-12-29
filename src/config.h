@@ -2,6 +2,7 @@
 #define CONFIG_H_
 
 #include <string>
+#include <vector>
 
 #include "capturer/capture_config.h"
 #include "codecs/rtc_encoder_config.h"
@@ -20,28 +21,22 @@ enum class CameraSource {
     Rtsp,
 };
 
-struct AppConfig {
-    // shared by several modules; the parser copies them into each module config
-    int fps = 30;
-    bool hw_accel = false;
-    std::string uid = "";
-    bool enable_ipc = false;
-    bool no_audio = false;
+// What each camera in the `cameras:` list can set.
+struct CameraConfig {
+    std::string alias = ""; // empty without the list
+    bool enable_webrtc = true;
+    bool enable_record = true;
 
     // video input
     CameraSource camera_source = CameraSource::LibCamera;
     std::string camera = "libcamera:0";
     std::string v4l2_format = "i420";
-    std::string alias = ""; // per-camera alias for recording subdirectory prefix
 
     // which capture stream each consumer reads from: "main" or "sub"
     std::string record_source = "main";
     std::string webrtc_source = "main";
     // derived from --webrtc-source, 0: main stream, 1: sub stream
     int live_stream_idx = 0;
-
-    // audio
-    bool force_alsa = false;
 
     // libcamera control options, parsed into video.controls
     std::string shutter_ = "0";
@@ -51,17 +46,43 @@ struct AppConfig {
     std::string autofocus_mode = "default";
     std::string awbgains = "0,0";
     std::string denoise = "auto";
-    std::string tuning_file = "-";
     std::string af_range = "normal";
     std::string af_speed = "normal";
     std::string af_window = "0,0,0,0";
     std::string lens_position_ = "";
 
+    std::string record_ondemand_path = "";
+
+    // video sender, in kbps; 0 leaves WebRTC's own default in place
+    int min_bitrate = 0;
+    int start_bitrate = 0;
+    int max_bitrate = 0;
+
+    VideoCaptureConfig video;
+    RecorderConfig recorder;
+};
+
+// The process options. The inherited ones are the defaults for every camera.
+struct AppConfig : CameraConfig {
+    std::vector<CameraConfig> cameras; // never empty after parsing
+
+    // shared by several modules; the parser copies them into each module config
+    int fps = 30;
+    bool hw_accel = false;
+    std::string uid = "";
+    bool enable_ipc = false;
+    bool no_audio = false;
+
+    // audio
+    bool force_alsa = false;
+
+    // libcamera
+    std::string tuning_file = "-";
+
     // recording
     std::string record_type_str = "both";
     std::string record_mode_str = "both";
     int record_mode = -1;
-    std::string record_ondemand_path = "";
 
     // ipc
     std::string socket_path = "/tmp/pi-webrtc-ipc.sock";
@@ -70,10 +91,6 @@ struct AppConfig {
 
     // webrtc
     int peer_timeout = 60;
-    // Video sender bitrate floor and start in kbps (the max is encoder.max_bitrate); 0 leaves
-    // WebRTC's own default in place.
-    int min_bitrate = 0;
-    int start_bitrate = 0;
     bool latency_trace = false;
     int latency_trace_interval = 5;
     std::string stun_url = "stun:stun.l.google.com:19302";
@@ -87,10 +104,8 @@ struct AppConfig {
     bool use_sfu = false;
 
     // settings handed to each module
-    VideoCaptureConfig video;
     AudioCaptureConfig audio;
     RtcEncoderConfig encoder;
-    RecorderConfig recorder;
     MqttConfig mqtt;
     WhepConfig whep;
     SfuConfig sfu;

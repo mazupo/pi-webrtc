@@ -1,5 +1,7 @@
 #include "conductor.h"
 
+#include <stdexcept>
+
 #include <api/audio/builtin_audio_processing_builder.h>
 #include <api/audio_codecs/builtin_audio_decoder_factory.h>
 #include <api/audio_codecs/builtin_audio_encoder_factory.h>
@@ -30,6 +32,32 @@
 #include "rtc/drop_recovery.h"
 #include "rtc/rtc_network_monitor.h"
 
+namespace {
+
+std::shared_ptr<VideoCapturer> CreateCapturer(const CameraConfig &args) {
+    switch (args.camera_source) {
+        case CameraSource::V4L2:
+            INFO_PRINT("Camera: Use v4l2 capturer.");
+            return V4L2Capturer::Create(args.video);
+        case CameraSource::Rtsp:
+            INFO_PRINT("Camera: Use RTSP capturer.");
+            return RtspCapturer::Create(args.video);
+#if defined(USE_LIBCAMERA_CAPTURE)
+        case CameraSource::LibCamera:
+            INFO_PRINT("Camera: Use libcamera capturer.");
+            return LibcameraCapturer::Create(args.video);
+#elif defined(USE_LIBARGUS_CAPTURE)
+        case CameraSource::LibArgus:
+            INFO_PRINT("Camera: Use libargus capturer.");
+            return LibargusCapturer::Create(args.video);
+#endif
+        default:
+            throw std::runtime_error("Capturer is undefined.");
+    }
+}
+
+} // namespace
+
 std::shared_ptr<Conductor> Conductor::Create(AppConfig args) {
     auto ptr = std::make_shared<Conductor>(args);
     ptr->InitializePeerConnectionFactory();
@@ -53,8 +81,7 @@ Conductor::~Conductor() {
         adm_->SetCapturer(nullptr);
     }
     audio_track_ = nullptr;
-    video_track_ = nullptr;
-    video_capture_source_ = nullptr;
+    camera_instances_.clear();
     peer_connection_factory_ = nullptr;
 
     worker_thread_->BlockingCall([this]() {
@@ -72,7 +99,7 @@ Conductor::~Conductor() {
 
 std::shared_ptr<AudioCapturer> Conductor::AudioSource() const { return audio_capture_source_; }
 
-std::shared_ptr<VideoCapturer> Conductor::VideoSource() const { return video_capture_source_; }
+const std::vector<CameraInstance> &Conductor::CameraInstances() const { return camera_instances_; }
 
 void Conductor::InitializeTracks() {
     if (!audio_track_ && !args.no_audio) {
@@ -101,53 +128,31 @@ void Conductor::InitializeTracks() {
         audio_track_ = peer_connection_factory_->CreateAudioTrack("audio_track", options.get());
     }
 
-    if (!video_track_ && !args.camera.empty()) {
-        video_capture_source_ = ([this]() -> std::shared_ptr<VideoCapturer> {
-            if (args.camera_source == CameraSource::V4L2) {
-                INFO_PRINT("Camera: Use v4l2 capturer.");
-                return V4L2Capturer::Create(args.video);
-            } else if (args.camera_source == CameraSource::Rtsp) {
-                INFO_PRINT("Camera: Use RTSP capturer.");
-                return RtspCapturer::Create(args.video);
-            }
-#if defined(USE_LIBCAMERA_CAPTURE)
-            else if (args.camera_source == CameraSource::LibCamera) {
-                INFO_PRINT("Camera: Use libcamera capturer.");
-                return LibcameraCapturer::Create(args.video);
-            }
-#elif defined(USE_LIBARGUS_CAPTURE)
-            else if (args.camera_source == CameraSource::LibArgus) {
-                INFO_PRINT("Camera: Use libargus capturer.");
-                return LibargusCapturer::Create(args.video);
-            }
-#endif
-            ERROR_PRINT("Capturer is undefined.");
-            return nullptr;
-        })();
-
-        video_track_source_ = ScaleTrackSource::Create(video_capture_source_, args.live_stream_idx,
-                                                       args.encoder.no_adaptive, args.hw_accel);
-
-        video_track_ =
-            peer_connection_factory_->CreateVideoTrack(video_track_source_, "video_track");
+    for (const auto &camera_args : args.cameras) {
+        CameraInstance camera{camera_args, CreateCapturer(camera_args)};
+        if (camera_args.enable_webrtc) {
+            auto source = ScaleTrackSource::Create(camera.capturer, camera_args.live_stream_idx,
+                                                   args.encoder.no_adaptive, args.hw_accel);
+            const std::string label =
+                camera_args.alias.empty() ? "video_track" : "video_track_" + camera_args.alias;
+            camera.video_track = peer_connection_factory_->CreateVideoTrack(source, label);
+        }
+        camera_instances_.push_back(std::move(camera));
     }
 }
 
 void Conductor::ApplyBitrateSettings(
-    webrtc::scoped_refptr<webrtc::PeerConnectionInterface> peer_connection) {
-    if (args.min_bitrate <= 0 && args.start_bitrate <= 0 && args.encoder.max_bitrate <= 0) {
-        return;
-    }
-
+    webrtc::scoped_refptr<webrtc::PeerConnectionInterface> peer_connection, int min_kbps,
+    int start_kbps, int max_kbps) {
     webrtc::BitrateSettings settings;
-    if (args.min_bitrate > 0) {
-        settings.min_bitrate_bps = args.min_bitrate * 1000;
+    if (min_kbps > 0) {
+        settings.min_bitrate_bps = min_kbps * 1000;
     }
-    if (args.start_bitrate > 0) {
-        settings.start_bitrate_bps = args.start_bitrate * 1000;
+    if (start_kbps > 0) {
+        settings.start_bitrate_bps = start_kbps * 1000;
     }
-    if (args.encoder.max_bitrate > 0) {
-        settings.max_bitrate_bps = args.encoder.max_bitrate * 1000;
+    if (max_kbps > 0) {
+        settings.max_bitrate_bps = max_kbps * 1000;
     }
 
     auto result = peer_connection->SetBitrate(settings);
@@ -156,39 +161,55 @@ void Conductor::ApplyBitrateSettings(
     }
 }
 
-void Conductor::AddTracks(webrtc::scoped_refptr<RtcPeer> peer) {
+void Conductor::AddTracks(webrtc::scoped_refptr<RtcPeer> peer,
+                          const std::optional<std::string> &camera_alias) {
     auto peer_connection = peer->GetPeer();
     if (!peer_connection->GetSenders().empty()) {
         DEBUG_PRINT("Already add tracks.");
         return;
     }
 
+    const auto stream_id = [this](const std::string &alias) {
+        return alias.empty() ? args.uid : args.uid + "-" + alias;
+    };
+
     if (audio_track_) {
-        auto audio_res = peer_connection->AddTrack(audio_track_, {args.uid});
+        auto audio_res =
+            peer_connection->AddTrack(audio_track_, {stream_id(camera_alias.value_or(""))});
         if (!audio_res.ok()) {
             ERROR_PRINT("Failed to add audio track, %s", audio_res.error().message());
         }
     }
 
-    if (video_track_) {
-        auto video_res = peer_connection->AddTrack(video_track_, {args.uid});
+    // The connection gets the sum of its cameras.
+    int min_kbps = 0, start_kbps = 0, max_kbps = 0;
+    for (const auto &camera : camera_instances_) {
+        if (!camera.video_track || (camera_alias && camera.args.alias != *camera_alias)) {
+            continue;
+        }
+
+        auto video_res =
+            peer_connection->AddTrack(camera.video_track, {stream_id(camera.args.alias)});
         if (!video_res.ok()) {
             ERROR_PRINT("Failed to add video track, %s", video_res.error().message());
-            return;
+            continue;
         }
+        min_kbps += camera.args.min_bitrate;
+        start_kbps += camera.args.start_bitrate;
+        max_kbps += camera.args.max_bitrate;
 
         auto video_sender_ = video_res.value();
         webrtc::RtpParameters parameters = video_sender_->GetParameters();
         parameters.degradation_preference = webrtc::DegradationPreference::MAINTAIN_FRAMERATE;
 
         if (!parameters.encodings.empty()) {
-            if (args.min_bitrate > 0) {
-                parameters.encodings[0].min_bitrate_bps = args.min_bitrate * 1000;
+            if (camera.args.min_bitrate > 0) {
+                parameters.encodings[0].min_bitrate_bps = camera.args.min_bitrate * 1000;
             }
-            if (args.encoder.max_bitrate > 0) {
-                parameters.encodings[0].max_bitrate_bps = args.encoder.max_bitrate * 1000;
+            if (camera.args.max_bitrate > 0) {
+                parameters.encodings[0].max_bitrate_bps = camera.args.max_bitrate * 1000;
             }
-            if (const int fps = video_capture_source_->fps(); fps > 0) {
+            if (const int fps = camera.capturer->fps(); fps > 0) {
                 parameters.encodings[0].max_framerate = fps;
             }
             if (!args.encoder.scalability_mode.empty()) {
@@ -200,6 +221,7 @@ void Conductor::AddTracks(webrtc::scoped_refptr<RtcPeer> peer) {
             ERROR_PRINT("Failed to set video sender parameters, %s", set_res.message());
         }
     }
+    ApplyBitrateSettings(peer_connection, min_kbps, start_kbps, max_kbps);
 
     const bool audio_is_two_way = !peer->is_sfu_peer();
     for (auto &transceiver : peer_connection->GetTransceivers()) {
@@ -253,14 +275,13 @@ webrtc::scoped_refptr<RtcPeer> Conductor::CreatePeerConnection(PeerConfig config
     peer->SetPeer(result.MoveValue());
     peer->SetEndpointRegistry(endpoint_registry_); // null unless --enable-ipc
     peer->SetRequestSink(request_handler_.get());
-    ApplyBitrateSettings(peer->GetPeer());
 
     if (!config.no_data_channels) {
         InitializeDataChannels(peer);
     }
 
     if (!config.data_channel_only) {
-        AddTracks(peer);
+        AddTracks(peer, config.camera_alias);
     }
 
     DEBUG_PRINT("Peer connection(%s) is created! ", peer->id().c_str());
@@ -270,8 +291,10 @@ webrtc::scoped_refptr<RtcPeer> Conductor::CreatePeerConnection(PeerConfig config
 void Conductor::EnsureTracksAdded(webrtc::scoped_refptr<RtcPeer> peer) { AddTracks(peer); }
 
 std::optional<std::string> Conductor::ResolveWebrtcAlias(const std::string &requested) const {
-    if (requested.empty() && video_track_) {
-        return std::string();
+    for (const auto &camera : camera_instances_) {
+        if (camera.video_track && (requested.empty() || camera.args.alias == requested)) {
+            return camera.args.alias;
+        }
     }
     return std::nullopt;
 }
@@ -294,8 +317,18 @@ void Conductor::InitializeDataChannels(webrtc::scoped_refptr<RtcPeer> peer) {
 }
 
 void Conductor::InitializeRequestHandler() {
-    request_handler_ = RequestHandler::Create(video_capture_source_, args.live_stream_idx,
-                                              args.recorder.path, args.record_ondemand_path);
+    std::vector<std::string> record_paths, ondemand_paths;
+    for (const auto &camera : camera_instances_) {
+        if (camera.args.enable_record && !camera.args.recorder.path.empty()) {
+            record_paths.push_back(camera.args.recorder.path);
+        }
+        if (camera.args.enable_record && !camera.args.record_ondemand_path.empty()) {
+            ondemand_paths.push_back(camera.args.record_ondemand_path);
+        }
+    }
+    const auto &first = camera_instances_.front();
+    request_handler_ = RequestHandler::Create(first.capturer, first.args.live_stream_idx,
+                                              record_paths, ondemand_paths);
 }
 
 void Conductor::InitializePeerConnectionFactory() {
