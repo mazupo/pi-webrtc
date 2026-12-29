@@ -142,6 +142,9 @@ elseif(BUILD_TEST STREQUAL "mqtt")
     target_link_libraries(test-mqtt
         signaling
     )
+elseif(BUILD_TEST STREQUAL "delivery")
+    add_executable(test-delivery-inbox test/test_delivery_inbox.cpp)
+    target_link_libraries(test-delivery-inbox rtc)
 elseif(BUILD_TEST STREQUAL "openh264")
     add_executable(test-openh264 test/test_openh264.cpp)
     target_link_libraries(test-openh264

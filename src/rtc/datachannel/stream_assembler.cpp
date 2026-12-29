@@ -1,5 +1,6 @@
 #include "rtc/datachannel/stream_assembler.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "common/logging.h"
@@ -36,7 +37,7 @@ void StreamAssembler::OnHeader(const std::string &stream_id,
         if (it->first == stream_id || now - it->second.received_at > kStalledStream) {
             it = assemblies_.erase(it);
         } else {
-            held += it->second.buffer.size();
+            held += it->second.total_length;
             ++it;
         }
     }
@@ -48,8 +49,8 @@ void StreamAssembler::OnHeader(const std::string &stream_id,
     }
 
     auto &assembly = assemblies_[stream_id];
-    assembly.buffer.assign(header.total_length(), '\0');
-    assembly.received = 0;
+    assembly.buffer.reserve(header.total_length());
+    assembly.total_length = header.total_length();
     assembly.received_at = now;
     DEBUG_PRINT("Receiving stream %s of %zu bytes", stream_id.c_str(),
                 static_cast<size_t>(header.total_length()));
@@ -62,17 +63,19 @@ void StreamAssembler::OnChunk(const std::string &stream_id, const protocol::Stre
         return;
     }
 
+    auto &assembly = it->second;
     const auto &data = chunk.data();
-    auto size = it->second.buffer.size();
-    if (chunk.offset() > size || data.size() > size - chunk.offset()) {
+    if (chunk.offset() > assembly.total_length ||
+        data.size() > assembly.total_length - chunk.offset()) {
         ERROR_PRINT("IPC chunk overruns the declared length of stream %s", stream_id.c_str());
         assemblies_.erase(it);
         return;
     }
 
-    it->second.buffer.replace(chunk.offset(), data.size(), data);
-    it->second.received += data.size();
-    it->second.received_at = std::chrono::steady_clock::now();
+    assembly.buffer.resize(std::max<size_t>(assembly.buffer.size(), chunk.offset() + data.size()));
+    assembly.buffer.replace(chunk.offset(), data.size(), data);
+    assembly.received += data.size();
+    assembly.received_at = std::chrono::steady_clock::now();
 }
 
 std::string StreamAssembler::OnTrailer(const std::string &stream_id,
@@ -88,9 +91,9 @@ std::string StreamAssembler::OnTrailer(const std::string &stream_id,
         DEBUG_PRINT("IPC stream %s aborted: %s", stream_id.c_str(), trailer.reason().c_str());
         return {};
     }
-    if (assembly.received != assembly.buffer.size()) {
+    if (assembly.received != assembly.total_length) {
         ERROR_PRINT("IPC stream %s ended with %zu of %zu bytes", stream_id.c_str(),
-                    assembly.received, assembly.buffer.size());
+                    assembly.received, assembly.total_length);
         return {};
     }
     return std::move(assembly.buffer);

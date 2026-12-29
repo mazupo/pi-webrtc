@@ -69,6 +69,7 @@ class Conductor : public PeerFactory {
 
     std::shared_ptr<EndpointRegistry> endpoint_registry_;
     std::unique_ptr<RequestHandler> request_handler_;
+    DeliveryInbox delivery_inbox_;
 };
 
 #endif // CONDUCTOR_H_

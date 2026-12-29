@@ -10,10 +10,11 @@ With [`--enable-ipc`](../reference/configuration.md#ipc), pi-webrtc passes IPC m
 
 | Channel | Use it for |
 |:--:|---|
-| Lossy | Messages where old data can be dropped, such as live sensor values |
-| Reliable | Messages that must arrive, such as remote-control commands |
+| Lossy | Messages where old data can be dropped, such as live sensor values or steering |
+| Reliable | Messages that must arrive |
 
-The client chooses the channel for each message. [client-sdk-js](https://github.com/mazupo/client-sdk-js) uses the reliable channel by default.
+> [!TIP]
+> Do not send steady input, such as steering, on the reliable channel. After a network drop, it can stop for seconds.
 
 > [!NOTE]
 > With `--use-sfu`, messages from the device go to every viewer with IPC. Only the one viewer that controls the device can send to it. See [SFU](../signaling/sfu.md#ipc-messages).

@@ -276,6 +276,7 @@ webrtc::scoped_refptr<RtcPeer> Conductor::CreatePeerConnection(PeerConfig config
     peer->SetSctpFactory(sctp_factory_);
     peer->SetEndpointRegistry(endpoint_registry_); // null unless --enable-ipc
     peer->SetRequestSink(request_handler_.get());
+    peer->SetDeliveryInbox(&delivery_inbox_);
 
     if (!config.no_data_channels) {
         InitializeDataChannels(peer);
