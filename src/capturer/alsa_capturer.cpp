@@ -10,7 +10,21 @@
 
 namespace {
 
-constexpr unsigned int kTargetLatencyUs = 40000;
+bool SetParams(snd_pcm_t *pcm, snd_pcm_format_t format, int channels, int sample_rate) {
+    unsigned int period_us = AudioCapturer::kChunkDurationMs * 1000;
+    // Several dsnoop periods, which are always 21 ms.
+    unsigned int buffer_us = 200000;
+    snd_pcm_hw_params_t *params;
+    snd_pcm_hw_params_alloca(&params);
+    return snd_pcm_hw_params_any(pcm, params) >= 0 &&
+           snd_pcm_hw_params_set_access(pcm, params, SND_PCM_ACCESS_RW_INTERLEAVED) >= 0 &&
+           snd_pcm_hw_params_set_format(pcm, params, format) >= 0 &&
+           snd_pcm_hw_params_set_channels(pcm, params, channels) >= 0 &&
+           snd_pcm_hw_params_set_rate(pcm, params, sample_rate, 0) >= 0 &&
+           snd_pcm_hw_params_set_period_time_near(pcm, params, &period_us, nullptr) >= 0 &&
+           snd_pcm_hw_params_set_buffer_time_near(pcm, params, &buffer_us, nullptr) >= 0 &&
+           snd_pcm_hw_params(pcm, params) >= 0;
+}
 
 // Scales integer samples to [-1, 1).
 template <typename T> void ToFloat(const std::vector<uint8_t> &raw, std::vector<float> &samples) {
@@ -56,8 +70,7 @@ bool AlsaCapturer::CreateFloat32Source(bool quiet) {
     }
 
     for (auto format : {SND_PCM_FORMAT_FLOAT_LE, SND_PCM_FORMAT_S32_LE, SND_PCM_FORMAT_S16_LE}) {
-        if (snd_pcm_set_params(pcm_handle_, format, SND_PCM_ACCESS_RW_INTERLEAVED, channels_,
-                               sample_rate_, 1, kTargetLatencyUs) < 0) {
+        if (!SetParams(pcm_handle_, format, channels_, sample_rate_)) {
             continue;
         }
         INFO_PRINT("ALSA capture format: %s", snd_pcm_format_name(format));
@@ -101,6 +114,10 @@ void AlsaCapturer::CaptureSamples() {
         const int error = static_cast<int>(frames_read);
         // An overrun or a suspend recovers in place.
         if (snd_pcm_recover(pcm_handle_, error, 1) == 0) {
+            if (int overruns = overruns_.Add()) {
+                WARN_PRINT("ALSA lost some sound %d times. The last one: %s.", overruns,
+                           snd_strerror(error));
+            }
             return;
         }
         // Such as an unplugged USB microphone.

@@ -8,6 +8,7 @@
 
 #include "capturer/audio_capturer.h"
 #include "capturer/capture_config.h"
+#include "common/drop_counter.h"
 
 class AlsaCapturer : public AudioCapturer {
   public:
@@ -26,6 +27,7 @@ class AlsaCapturer : public AudioCapturer {
     std::vector<float> float_capture_buffer_;
     // Frames read so far into the 10 ms chunk.
     size_t frames_filled_ = 0;
+    DropCounter overruns_;
 
     bool CreateFloat32Source(bool quiet = false);
     void CaptureSamples();
