@@ -89,6 +89,7 @@ class LibargusCapturer : public VideoCapturer {
   private:
     int num_streams_;
     VideoCaptureConfig config_;
+    std::atomic<int> fps_;
 
     Argus::CameraDevice *camera_device_ = nullptr;
     std::shared_ptr<Argus::UniqueObj<Argus::CameraProvider>> camera_provider_;

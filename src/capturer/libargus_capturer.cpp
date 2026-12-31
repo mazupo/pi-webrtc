@@ -63,7 +63,8 @@ std::shared_ptr<LibargusCapturer> LibargusCapturer::Create(VideoCaptureConfig co
 LibargusCapturer::LibargusCapturer(VideoCaptureConfig config)
     : VideoCapturer(config.camera),
       num_streams_(config.num_streams),
-      config_(config) {
+      config_(config),
+      fps_(config.fps) {
     // Not in Open(), which runs on a thread of its own.
     if (const char *x11 = getenv("DISPLAY"); x11 && *x11) {
         INFO_PRINT("Ignoring DISPLAY=%s; capturing on the Tegra device display.", x11);
@@ -198,8 +199,9 @@ void LibargusCapturer::InitStreams() {
     if (!mode) {
         throw std::runtime_error("the camera has no sensor modes");
     }
-    if (MaxFps(mode) < config_.fps) {
-        WARN_PRINT("%s gives %d fps at %dx%d, not %d.", name_.c_str(), MaxFps(mode), config_.width,
+    fps_ = std::min(MaxFps(mode), config_.fps);
+    if (fps_ < config_.fps) {
+        WARN_PRINT("%s gives %d fps at %dx%d, not %d.", name_.c_str(), fps_.load(), config_.width,
                    config_.height, config_.fps);
     }
     isource_settings->setSensorMode(mode);
@@ -377,7 +379,7 @@ void StreamHandler::StopCapture() {
     i_buffer_stream_ = nullptr;
 }
 
-int LibargusCapturer::fps() const { return config_.fps; }
+int LibargusCapturer::fps() const { return fps_; }
 
 StreamHandler &LibargusCapturer::StreamAt(int stream_idx) const {
     return *stream_handlers_[stream_idx > 0 && stream_idx < num_streams_ ? stream_idx : 0];
