@@ -15,7 +15,6 @@ applies here too.
 - [WebRTC](#webrtc)
 - [IPC](#ipc)
 - [Signaling](#signaling)
-- [Object Detection and Tracking](#object-detection-and-tracking)
 - [Config File](#config-file)
 - [Multi-camera](#multi-camera)
 
@@ -36,8 +35,7 @@ applies here too.
 
 A second, usually smaller, capture stream from the same camera. Live streaming and recording
 can each be pointed at either stream, so you can (for example) record at full resolution
-while streaming a downscaled copy, or feed a small stream to the detector while the viewer
-still gets the full picture.
+while streaming a downscaled copy.
 
 The sub-stream is off unless both `--sub-width` and `--sub-height` are set. If either
 exceeds the main stream's dimensions it is clamped to the main stream.
@@ -181,17 +179,6 @@ while someone watches one of them. See [SFU](../signaling/sfu.md) for a worked e
 | `--sfu-url` | | The server's API URL, e.g. `https://api.mazupo.com/sfu`. Before each connection, the device gets an access token from `POST <sfu-url>/token`. **Required** with `--use-sfu`. |
 | `--sfu-key` | | The device's key from Mazupo Cloud. **Required** with `--sfu-url`. |
 
-## Object Detection and Tracking
-
-Available in [pi-webrtc Pro](../pro.md#pro-features) on NVIDIA Jetson.
-
-| Option | Default | Description |
-|---|---|---|
-| `--detector-model` <sup>[\*](../pro.md#pro-features)</sup> | | TensorRT engine file for YOLO detection. Empty disables the detector. |
-| `--detector-labels` <sup>[\*](../pro.md#pro-features)</sup> | | Class-name file, one per line. Defaults to the COCO 80 classes. |
-| `--detector-confidence` <sup>[\*](../pro.md#pro-features)</sup> | `0.5` | Minimum detection confidence, `0.0` to `1.0`. |
-| `--tracker-config` <sup>[\*](../pro.md#pro-features)</sup> | | NvMOT YAML config selecting the tracker, e.g. NvDCF or DeepSORT. |
-
 ## Config File
 
 `--config` points at a YAML file. Every long-form option is accepted as a key, without the
@@ -247,10 +234,3 @@ Things worth knowing:
 ## Multi-camera
 
 Run all cameras in one process with a `cameras:` list, or one process per camera. See [Multiple cameras](../deployment/multi-camera.md).
-
----
-
-# pi-webrtc Pro
-
-Options marked <sup>[\*](../pro.md#pro-features)</sup> above are part of pi-webrtc Pro. See
-[pi-webrtc Pro](../pro.md) for what is included.

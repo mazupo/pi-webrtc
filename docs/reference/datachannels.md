@@ -42,7 +42,6 @@ The messages are Protocol Buffers, defined in [packet.proto](https://github.com/
 | `stop_recording` | Stops on-demand recording | `recording`, with `is_recording: false` and the file path |
 | `query_file` | Lists recordings | The file list |
 | `transfer_file` | Sends part of a recording | Up to 1 MiB of the file |
-| `toggle_tracking` | Turns the tracking overlay on or off. Jetson [pi-webrtc Pro](../pro.md#pro-features) only. | `toggle_tracking` |
 | `disconnect` | Tells the device that the client is leaving. MQTT only. | None |
 
 Every request has a `request_id`. The device puts the same id on its answer, so the client knows which request it answers.
