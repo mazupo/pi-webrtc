@@ -72,6 +72,13 @@ bool ParseHttpUrl(const std::string &url, HttpUrl &out) {
 // The SSL context created via boost::asio::ssl::context uses the underlying BoringSSL
 // implementation shipped inside libwebrtc.a. BoringSSL is not a drop-in replacement for
 // OpenSSL and does not implement all OpenSSL APIs, so keep this to the basics.
+ssl::context VerifyingContext() {
+    ssl::context ctx(ssl::context::tls_client);
+    ctx.set_default_verify_paths();
+    ctx.set_verify_mode(ssl::verify_peer);
+    return ctx;
+}
+
 class Session : public std::enable_shared_from_this<Session> {
   public:
     Session(net::io_context &ioc, HttpUrl url, HttpClient::Request request,
@@ -79,18 +86,14 @@ class Session : public std::enable_shared_from_this<Session> {
         : url_(std::move(url)),
           request_(std::move(request)),
           on_complete_(std::move(on_complete)),
-          ssl_ctx_(ssl::context::tls_client),
+          // Set up before the stream, which copies it.
+          ssl_ctx_(VerifyingContext()),
           resolver_(net::make_strand(ioc)),
           stream_(
               url_.use_tls
                   ? SocketVariant(std::in_place_type<beast::ssl_stream<beast::tcp_stream>>,
                                   net::make_strand(ioc), ssl_ctx_)
-                  : SocketVariant(std::in_place_type<beast::tcp_stream>, net::make_strand(ioc))) {
-        if (url_.use_tls) {
-            ssl_ctx_.set_default_verify_paths();
-            ssl_ctx_.set_verify_mode(ssl::verify_peer);
-        }
-    }
+                  : SocketVariant(std::in_place_type<beast::tcp_stream>, net::make_strand(ioc))) {}
 
     void Start();
 
@@ -178,6 +181,8 @@ void Session::OnConnect(beast::error_code ec) {
         Finish(false, 0, "Failed to set SNI hostname");
         return;
     }
+
+    stream.set_verify_callback(ssl::host_name_verification(url_.host));
 
     auto self = shared_from_this();
     stream.async_handshake(ssl::stream_base::client, [self](beast::error_code ec) {
