@@ -1,9 +1,12 @@
 #include "libargus_capturer.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
 
 #include "common/latency_tracer.h"
 #include "common/logging.h"
@@ -42,6 +45,11 @@ EGLDisplay GetEglDisplay() {
     const char *vendor = eglQueryString(dpy, EGL_VENDOR);
     INFO_PRINT("EGL vendor: %s", vendor ? vendor : "unknown");
     return dpy;
+}
+
+int MaxFps(Argus::SensorMode *mode) {
+    auto imode = Argus::interface_cast<Argus::ISensorMode>(mode);
+    return static_cast<int>(std::lround(1e9 / imode->getFrameDurationRange().min()));
 }
 
 } // namespace
@@ -188,8 +196,11 @@ void LibargusCapturer::InitStreams() {
     }
     auto mode = FindBestSensorMode(config_.width, config_.height, config_.fps);
     if (!mode) {
-        INFO_PRINT("No exact sensor mode found for %dx%d@%dfps; Argus will use default mode.",
-                   config_.width, config_.height, config_.fps);
+        throw std::runtime_error("the camera has no sensor modes");
+    }
+    if (MaxFps(mode) < config_.fps) {
+        WARN_PRINT("%s gives %d fps at %dx%d, not %d.", name_.c_str(), MaxFps(mode), config_.width,
+                   config_.height, config_.fps);
     }
     isource_settings->setSensorMode(mode);
     isource_settings->setFrameDurationRange(
@@ -391,18 +402,25 @@ Argus::SensorMode *LibargusCapturer::FindBestSensorMode(int req_width, int req_h
     std::vector<Argus::SensorMode *> sensor_modes;
     icamera_properties->getAllSensorModes(&sensor_modes);
 
+    auto rank = [&](Argus::SensorMode *mode) {
+        const auto size = Argus::interface_cast<Argus::ISensorMode>(mode)->getResolution();
+        const int width = size.width();
+        const int height = size.height();
+        const int area = width * height;
+        const int fps = std::min(MaxFps(mode), req_fps);
+        // Argus stretches a mode of another shape.
+        const bool same_shape =
+            std::abs(1.0 * width / height - 1.0 * req_width / req_height) < 0.05;
+        const bool covers = width >= req_width && height >= req_height;
+        return covers ? std::tuple(true, fps, same_shape, -area)
+                      : std::tuple(false, area, same_shape, fps);
+    };
+
+    Argus::SensorMode *best = nullptr;
     for (auto mode : sensor_modes) {
-        auto imode = Argus::interface_cast<Argus::ISensorMode>(mode);
-        if (!imode) {
-            continue;
-        }
-        auto resolution = imode->getResolution();
-        auto duration = imode->getFrameDurationRange();
-        Argus::Range<uint64_t> desired(static_cast<uint64_t>(1e9 / req_fps + 0.5));
-        if (resolution.width() == req_width && resolution.height() == req_height &&
-            desired.max() >= duration.min() && desired.min() <= duration.max()) {
-            return mode;
+        if (!best || rank(mode) > rank(best)) {
+            best = mode;
         }
     }
-    return nullptr;
+    return best;
 }
