@@ -15,7 +15,7 @@ extern "C" {
 }
 
 #include "capturer/audio_capturer.h"
-#include "capturer/frame_source.h"
+#include "capturer/video_capturer.h"
 #include "recorder/audio_recorder.h"
 #include "recorder/recorder_config.h"
 #include "recorder/video_recorder.h"
@@ -23,7 +23,7 @@ extern "C" {
 class RecorderManager {
   public:
     // Null if the recording folder cannot be created.
-    static std::unique_ptr<RecorderManager> Create(std::shared_ptr<FrameSource> video_src,
+    static std::unique_ptr<RecorderManager> Create(std::shared_ptr<VideoCapturer> video_src,
                                                    std::shared_ptr<AudioCapturer> audio_src,
                                                    RecorderConfig config, bool auto_start = true);
     RecorderManager(RecorderConfig config);
@@ -55,7 +55,7 @@ class RecorderManager {
   private:
     bool auto_start_;
     std::atomic<bool> header_written_;
-    std::shared_ptr<FrameSource> video_src_;
+    std::shared_ptr<VideoCapturer> video_src_;
     std::atomic<bool> has_video_;
     std::atomic<std::chrono::steady_clock::time_point> last_frame_at_{};
 

@@ -2,13 +2,10 @@
 #define LIBARGUS_CAPTURER_H_
 
 #include <atomic>
-#include <utility>
 #include <vector>
 
 #include "capturer/capture_config.h"
-#include "capturer/frame_stream.h"
 #include "capturer/video_capturer.h"
-#include "common/subject.h"
 #include "common/worker.h"
 
 // Jetson Multimedia API
@@ -19,56 +16,6 @@
 #include <EGL/egl.h>
 #include <nvbufsurface.h>
 
-class StreamHandler {
-  public:
-    static constexpr int kBufferCount = 6;
-
-    StreamHandler(int stream_idx, Argus::Size2D<uint32_t> size)
-        : stream_idx_(stream_idx),
-          size_(size) {}
-
-    ~StreamHandler();
-
-    uint32_t width() const { return size_.width(); }
-    uint32_t height() const { return size_.height(); }
-
-    webrtc::scoped_refptr<webrtc::I420BufferInterface> GetI420Frame() {
-        return frames_.GetI420Frame();
-    }
-    Subscription Subscribe(Subject<V4L2FrameBufferRef>::Callback callback) {
-        return frames_.Subscribe(std::move(callback));
-    }
-    bool PrepareBuffers(Argus::OutputStream *stream);
-    void StartCapture();
-    void StopCapture();
-    // After StopCapture(), when nothing reads the last frames any more.
-    void ReleaseBuffers();
-    // Failed tries since the last frame.
-    int failures() const { return failures_; }
-
-  private:
-    struct CaptureBuffer {
-        int dma_fd = -1;
-        NvBufSurface *surface = nullptr;
-        Argus::UniqueObj<Argus::Buffer> argus_buffer;
-    };
-
-    int stream_idx_;
-    Argus::Size2D<uint32_t> size_;
-    uint32_t frame_size_ = 0;
-
-    Argus::IBufferOutputStream *i_buffer_stream_ = nullptr;
-
-    std::vector<std::unique_ptr<CaptureBuffer>> buffers_;
-    FrameStream frames_;
-    std::atomic<int> failures_ = 0;
-
-    std::unique_ptr<Worker> worker_;
-
-    V4L2FrameBufferRef WrapBuffer(int dma_fd, timeval timestamp) const;
-    void CaptureImage();
-};
-
 class LibargusCapturer : public VideoCapturer {
   public:
     static std::shared_ptr<LibargusCapturer> Create(VideoCaptureConfig config);
@@ -76,20 +23,46 @@ class LibargusCapturer : public VideoCapturer {
     LibargusCapturer(VideoCaptureConfig config);
     ~LibargusCapturer();
 
-    int fps() const override;
-    int width(int stream_idx = 0) const override;
-    int height(int stream_idx = 0) const override;
-    bool has_sub_stream() const override { return num_streams_ > 1; }
-
-    webrtc::scoped_refptr<webrtc::I420BufferInterface> GetI420Frame(int stream_idx = 0) override;
-
-    Subscription Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
-                           int stream_idx = 0) override;
-
   private:
-    int num_streams_;
+    // One output stream, on its own thread.
+    class StreamHandler {
+      public:
+        static constexpr int kBufferCount = 6;
+
+        StreamHandler(LibargusCapturer &capturer, int stream_idx)
+            : capturer_(capturer),
+              stream_idx_(stream_idx) {}
+        ~StreamHandler();
+
+        bool PrepareBuffers(Argus::OutputStream *stream);
+        void StartCapture();
+        void StopCapture();
+        // After StopCapture(), when nothing reads the last frames any more.
+        void ReleaseBuffers();
+        // Failed tries since the last frame.
+        int failures() const { return failures_; }
+
+      private:
+        struct CaptureBuffer {
+            int dma_fd = -1;
+            NvBufSurface *surface = nullptr;
+            Argus::UniqueObj<Argus::Buffer> argus_buffer;
+        };
+
+        LibargusCapturer &capturer_;
+        const int stream_idx_;
+        Argus::IBufferOutputStream *i_buffer_stream_ = nullptr;
+        std::vector<std::unique_ptr<CaptureBuffer>> buffers_;
+        std::atomic<int> failures_ = 0;
+        std::unique_ptr<Worker> worker_;
+
+        int width() const { return capturer_.width(stream_idx_); }
+        int height() const { return capturer_.height(stream_idx_); }
+        V4L2FrameBufferRef WrapBuffer(int dma_fd, timeval timestamp) const;
+        void CaptureImage();
+    };
+
     VideoCaptureConfig config_;
-    std::atomic<int> fps_;
 
     Argus::CameraDevice *camera_device_ = nullptr;
     std::shared_ptr<Argus::UniqueObj<Argus::CameraProvider>> camera_provider_;
@@ -99,9 +72,6 @@ class LibargusCapturer : public VideoCapturer {
     std::vector<Argus::UniqueObj<Argus::OutputStream>> output_streams_;
 
     std::vector<std::unique_ptr<StreamHandler>> stream_handlers_;
-
-    // Out of range is the main stream.
-    StreamHandler &StreamAt(int stream_idx) const;
 
     void Open() override;
     bool Capture() override;

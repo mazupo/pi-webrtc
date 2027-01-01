@@ -60,16 +60,16 @@ std::shared_ptr<RtspCapturer> RtspCapturer::Create(VideoCaptureConfig config) {
 }
 
 RtspCapturer::RtspCapturer(VideoCaptureConfig config)
-    : VideoCapturer(HideLogin(config.camera), kRetryInterval),
+    : VideoCapturer(config, HideLogin(config.camera), 1, kRetryInterval),
       config_(config),
-      width_(0),
-      height_(0),
-      fps_(0),
       format_(0),
       has_first_keyframe_(false),
       stream_index_(-1),
       fmt_ctx_(nullptr),
-      packet_(av_packet_alloc()) {}
+      packet_(av_packet_alloc()) {
+    SetSize(0, 0);
+    fps_ = 0;
+}
 
 RtspCapturer::~RtspCapturer() {
     Stop();
@@ -100,16 +100,15 @@ void RtspCapturer::Open() {
         const AVRational rate = av_guess_frame_rate(fmt_ctx_, stream, nullptr);
         const double fps = rate.num > 0 && rate.den > 0 ? av_q2d(rate) : 0;
         format_ = format;
-        width_ = width;
-        height_ = height;
+        SetSize(width, height);
         // Streams without VUI timing often report the 90 kHz RTP clock instead.
         fps_ = fps >= 1 && fps <= 120 ? static_cast<int>(std::lround(fps)) : config_.fps;
         INFO_PRINT("RTSP stream: %s %dx%d@%d; --width, --height and --fps do not apply to RTSP.",
                    codec.c_str(), width, height, fps_.load());
-    } else if (format != format_ || width != width_ || height != height_) {
+    } else if (format != format_ || width != this->width() || height != this->height()) {
         // The decoder and the recorder keep the first size and codec.
         ERROR_PRINT("The RTSP stream changed from %s %dx%d to %s %dx%d; restart to follow it.",
-                    v4l2_util::FourccToString(format_).c_str(), width_.load(), height_.load(),
+                    v4l2_util::FourccToString(format_).c_str(), this->width(), this->height(),
                     codec.c_str(), width, height);
         // Stops pi-webrtc the normal way, so all recordings are finished.
         std::raise(SIGTERM);
@@ -189,12 +188,12 @@ bool RtspCapturer::Capture() {
     if (!prepend) {
         // Decoders copy or decode the packet inside EmplaceBuffer(), so no copy is needed here.
         frame_buffer = V4L2FrameBuffer::Create(
-            width_, height_,
+            width(), height(),
             V4L2Buffer(packet_->data, format_, packet_->size, -1, flags, timestamp));
     } else {
         // Copied to prepend the parameter sets.
         size_t prefix = codecpar->extradata_size;
-        frame_buffer = V4L2FrameBuffer::Create(width_, height_, prefix + packet_->size, format_);
+        frame_buffer = V4L2FrameBuffer::Create(width(), height(), prefix + packet_->size, format_);
         memcpy(frame_buffer->MutableData(), codecpar->extradata, prefix);
         memcpy(frame_buffer->MutableData() + prefix, packet_->data, packet_->size);
         frame_buffer->SetTimestamp(timestamp);
@@ -208,21 +207,6 @@ bool RtspCapturer::Capture() {
 void RtspCapturer::OnFrame(V4L2FrameBufferRef frame_buffer, timeval timestamp) {
     decoder_->EmplaceBuffer(frame_buffer, [this, timestamp](V4L2FrameBufferRef decoded_buffer) {
         decoded_buffer->SetTimestamp(timestamp);
-        frames_.Publish(decoded_buffer);
+        Publish(decoded_buffer);
     });
-}
-
-int RtspCapturer::fps() const { return fps_; }
-
-int RtspCapturer::width(int stream_idx) const { return width_; }
-
-int RtspCapturer::height(int stream_idx) const { return height_; }
-
-webrtc::scoped_refptr<webrtc::I420BufferInterface> RtspCapturer::GetI420Frame(int stream_idx) {
-    return frames_.GetI420Frame();
-}
-
-Subscription RtspCapturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
-                                     int stream_idx) {
-    return frames_.Subscribe(std::move(callback));
 }
