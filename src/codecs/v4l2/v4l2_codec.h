@@ -4,16 +4,16 @@
 #include "codecs/frame_processor.h"
 #include "common/latency_tracer.h"
 #include "common/thread_safe_queue.h"
+#include "common/v4l2/v4l2_utils.h"
 #include "common/worker.h"
-#include "v4l2/v4l2_utils.h"
 
 class V4L2Codec : public FrameProcessor {
   public:
     V4L2Codec();
     ~V4L2Codec() override;
 
-    void EmplaceBuffer(V4L2FrameBufferRef buffer,
-                       std::function<void(V4L2FrameBufferRef)> on_capture) override;
+    void EmplaceBuffer(FrameBufferRef buffer,
+                       std::function<void(FrameBufferRef)> on_capture) override;
 
   protected:
     bool Open(const char *file_name);
@@ -44,15 +44,15 @@ class V4L2Codec : public FrameProcessor {
     std::atomic<bool> abort_;
     std::unique_ptr<Worker> worker_;
     ThreadSafeQueue<int> output_buffer_index_;
-    ThreadSafeQueue<std::function<void(V4L2FrameBufferRef)>> capturing_tasks_;
+    ThreadSafeQueue<std::function<void(FrameBufferRef)>> capturing_tasks_;
 
     bool PrepareBuffer(V4L2BufferGroup *gbuffer, int width, int height, uint32_t pix_fmt,
                        v4l2_buf_type type, v4l2_memory memory, int buffer_num,
                        bool has_dmafd = false, uint32_t sizeimage = 0, bool allow_padding = false);
     bool CaptureBuffer();
     // A YUV 4:2:0 frame whose rows or planes are laid out differently from this queue's.
-    bool NeedsRepack(V4L2FrameBufferRef buffer) const;
-    void CopyPlanes(V4L2FrameBufferRef buffer, uint8_t *dst) const;
+    bool NeedsRepack(FrameBufferRef buffer) const;
+    void CopyPlanes(FrameBufferRef buffer, uint8_t *dst) const;
 };
 
 #endif // V4L2_CODEC_

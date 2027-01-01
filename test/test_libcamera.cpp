@@ -5,7 +5,7 @@
 #include <mutex>
 #include <unistd.h>
 
-void WriteImage(void *start, int length, int index) {
+void WriteImage(const void *start, int length, int index) {
     printf("Dequeued buffer index: %d\n"
            "  bytesused: %d\n",
            index, length);
@@ -30,10 +30,9 @@ int main(int argc, char *argv[]) {
 
     auto capturer = LibcameraCapturer::Create(config);
 
-    auto observer = capturer->Subscribe([&](V4L2FrameBufferRef frame_buffer) {
+    auto observer = capturer->Subscribe([&](FrameBufferRef frame_buffer) {
         if (i < images_nb) {
-            auto buffer = frame_buffer->GetRawBuffer();
-            WriteImage(buffer.start, buffer.length, ++i);
+            WriteImage(frame_buffer->Data(), frame_buffer->size(), ++i);
         } else {
             is_finished = true;
             cond_var.notify_all();

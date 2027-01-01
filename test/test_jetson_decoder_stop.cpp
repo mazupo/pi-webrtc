@@ -17,18 +17,18 @@ int main() {
     const int kFrames = 5;
 
     // Encoded H.264; the first frame is IDR.
-    std::vector<V4L2FrameBufferRef> h264;
+    std::vector<FrameBufferRef> h264;
     {
         std::mutex mtx;
         auto encoder = JetsonEncoder::Create(
             {.width = kWidth, .height = kHeight, .dst_pix_fmt = V4L2_PIX_FMT_H264});
         for (int i = 0; i < kFrames; i++) {
-            auto frame = V4L2FrameBuffer::Create(kWidth, kHeight, kWidth * kHeight * 3 / 2,
-                                                 V4L2_PIX_FMT_YUV420);
+            auto frame =
+                FrameBuffer::Create(kWidth, kHeight, kWidth * kHeight * 3 / 2, V4L2_PIX_FMT_YUV420);
             memset(frame->MutableData(), 40 + i * 40, frame->size());
-            encoder->EmplaceBuffer(frame, [&](V4L2FrameBufferRef encoded) {
+            encoder->EmplaceBuffer(frame, [&](FrameBufferRef encoded) {
                 auto copy =
-                    V4L2FrameBuffer::Create(kWidth, kHeight, encoded->size(), V4L2_PIX_FMT_H264);
+                    FrameBuffer::Create(kWidth, kHeight, encoded->size(), V4L2_PIX_FMT_H264);
                 memcpy(copy->MutableData(), encoded->Data(), encoded->size());
                 std::lock_guard<std::mutex> lock(mtx);
                 h264.push_back(copy);
@@ -51,7 +51,7 @@ int main() {
                                                       .is_dma_dst = true});
                 std::atomic<int> decoded{0};
                 for (int i = 0; i < frames; i++) {
-                    decoder->EmplaceBuffer(h264[i], [&](V4L2FrameBufferRef) {
+                    decoder->EmplaceBuffer(h264[i], [&](FrameBufferRef) {
                         decoded++;
                     });
                     // At camera pace.

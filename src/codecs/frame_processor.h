@@ -5,7 +5,7 @@
 
 #include <linux/videodev2.h>
 
-#include "common/v4l2_frame_buffer.h"
+#include "common/frame_buffer.h"
 
 struct EncoderConfig {
     int width;
@@ -56,8 +56,8 @@ class FrameProcessor {
      * @param frame_buffer Frame buffer to be processed by the device.
      * @param on_capture Callback invoked with the resulting frame buffer.
      */
-    virtual void EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                               std::function<void(V4L2FrameBufferRef)> on_capture) = 0;
+    virtual void EmplaceBuffer(FrameBufferRef frame_buffer,
+                               std::function<void(FrameBufferRef)> on_capture) = 0;
 
   protected:
     virtual bool Initialize() = 0;

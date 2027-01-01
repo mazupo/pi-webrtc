@@ -23,8 +23,8 @@ class JetsonScaler : public FrameProcessor {
     JetsonScaler(ScalerConfig config);
     ~JetsonScaler() override;
 
-    void EmplaceBuffer(V4L2FrameBufferRef buffer,
-                       std::function<void(V4L2FrameBufferRef)> on_capture) override;
+    void EmplaceBuffer(FrameBufferRef buffer,
+                       std::function<void(FrameBufferRef)> on_capture) override;
 
   protected:
     bool Initialize() override;
@@ -45,7 +45,7 @@ class JetsonScaler : public FrameProcessor {
     ThreadSafeQueue<int> free_buffers_;
     ThreadSafeQueue<CaptureTask> capturing_tasks_;
 
-    NvBufSurface *UploadToSurface(const V4L2FrameBufferRef &frame_buffer);
+    NvBufSurface *UploadToSurface(const FrameBufferRef &frame_buffer);
 };
 
 #endif

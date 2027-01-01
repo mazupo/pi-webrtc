@@ -117,8 +117,8 @@ bool Openh264Encoder::Encode(webrtc::scoped_refptr<webrtc::I420BufferInterface> 
     return rv == cmResultSuccess && info->eFrameType != videoFrameTypeSkip;
 }
 
-void Openh264Encoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                                    std::function<void(V4L2FrameBufferRef)> on_capture) {
+void Openh264Encoder::EmplaceBuffer(FrameBufferRef frame_buffer,
+                                    std::function<void(FrameBufferRef)> on_capture) {
     SFrameBSInfo info;
     if (!Encode(frame_buffer->ToI420(), &info)) {
         return;
@@ -127,10 +127,11 @@ void Openh264Encoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
     encoded_buf_.resize(BitstreamSize(info));
     CopyBitstream(info, encoded_buf_.data());
 
-    uint32_t flags = (info.eFrameType == videoFrameTypeIDR) ? V4L2_BUF_FLAG_KEYFRAME : 0;
-    auto encoded = V4L2Buffer::FromCapturedPlane(encoded_buf_.data(), encoded_buf_.size(), -1,
-                                                 flags, V4L2_PIX_FMT_H264);
-    on_capture(V4L2FrameBuffer::Create(config_.width, config_.height, encoded));
+    on_capture(FrameBuffer::Create(config_.width, config_.height,
+                                   {.data = encoded_buf_.data(),
+                                    .size = static_cast<uint32_t>(encoded_buf_.size()),
+                                    .format = V4L2_PIX_FMT_H264,
+                                    .is_keyframe = info.eFrameType == videoFrameTypeIDR}));
 }
 
 int Openh264Encoder::BitstreamSize(const SFrameBSInfo &info) {

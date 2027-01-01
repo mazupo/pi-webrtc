@@ -7,10 +7,10 @@
 #include <string>
 #include <unistd.h>
 
-void WriteImage(V4L2Buffer buffer, int index) {
+void WriteImage(const FrameBufferRef &frame, int index) {
     printf("Dequeued buffer index: %d\n"
            "  bytesused: %d\n",
-           index, buffer.length);
+           index, frame->size());
 
     std::string filename = "img" + std::to_string(index) + ".yuv";
     int outfd = open(filename.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
@@ -19,7 +19,7 @@ void WriteImage(V4L2Buffer buffer, int index) {
         outfd = open(filename.c_str(), O_WRONLY);
     }
 
-    write(outfd, buffer.start, buffer.length);
+    write(outfd, frame->Data(), frame->size());
 }
 
 int main(int argc, char *argv[]) {
@@ -37,14 +37,14 @@ int main(int argc, char *argv[]) {
                                       V4L2_PIX_FMT_YUV420, false, false});
 
     auto capturer = V4L2Capturer::Create(config);
-    auto observer = capturer->Subscribe([&](V4L2FrameBufferRef frame_buffer) {
-        scaler->EmplaceBuffer(frame_buffer, [&](V4L2FrameBufferRef scaled_buffer) {
+    auto observer = capturer->Subscribe([&](FrameBufferRef frame_buffer) {
+        scaler->EmplaceBuffer(frame_buffer, [&](FrameBufferRef scaled_buffer) {
             if (is_finished) {
                 return;
             }
 
             if (images_nb++ < config.fps * record_sec) {
-                WriteImage(scaled_buffer->GetRawBuffer(), images_nb);
+                WriteImage(scaled_buffer, images_nb);
             } else {
                 is_finished = true;
                 cond_var.notify_all();

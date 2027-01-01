@@ -10,9 +10,9 @@
 
 #include "capturer/capture_config.h"
 #include "common/drop_counter.h"
+#include "common/frame_buffer.h"
 #include "common/stoppable_wait.h"
 #include "common/subject.h"
-#include "common/v4l2_frame_buffer.h"
 #include "common/worker.h"
 
 // A camera or stream on its own thread. It opens again after it fails, so the others keep running.
@@ -27,7 +27,7 @@ class VideoCapturer {
     bool has_sub_stream() const { return num_streams_ > 1; }
     // Null before the first frame.
     webrtc::scoped_refptr<webrtc::I420BufferInterface> GetI420Frame(int stream_idx = 0);
-    Subscription Subscribe(Subject<V4L2FrameBufferRef>::Callback callback, int stream_idx = 0);
+    Subscription Subscribe(Subject<FrameBufferRef>::Callback callback, int stream_idx = 0);
 
     virtual bool SetControls(int key, double value) { return false; };
 
@@ -58,7 +58,7 @@ class VideoCapturer {
     bool Lost(const std::string &reason);
 
     void SetSize(int width, int height, int stream_idx = 0);
-    void Publish(const V4L2FrameBufferRef &frame, int stream_idx = 0);
+    void Publish(const FrameBufferRef &frame, int stream_idx = 0);
     // Call it before the memory of the last frames goes away.
     void ClearFrames();
 
@@ -68,8 +68,8 @@ class VideoCapturer {
         std::atomic<int> height = 0;
         std::mutex convert_mutex; // held while a frame is converted
         std::mutex mutex;         // guards latest
-        V4L2FrameBufferRef latest;
-        Subject<V4L2FrameBufferRef> subject;
+        FrameBufferRef latest;
+        Subject<FrameBufferRef> subject;
     };
 
     std::array<Stream, kMaxStreams> streams_;

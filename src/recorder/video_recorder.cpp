@@ -46,7 +46,7 @@ void VideoRecorder::InitializeEncoderCtx(AVCodecContext *&encoder) {
     encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 }
 
-void VideoRecorder::OnBuffer(V4L2FrameBufferRef frame_buffer) {
+void VideoRecorder::OnBuffer(FrameBufferRef frame_buffer) {
     if (frame_buffer_queue.full()) {
         if (latency::Enabled()) {
             latency::Count(latency::Counter::kRecorderQueueFull);
@@ -69,7 +69,8 @@ void VideoRecorder::OnStart() {
     frame_buffer_queue.clear();
 }
 
-void VideoRecorder::OnEncoded(uint8_t *start, uint32_t length, timeval timestamp, uint32_t flags) {
+void VideoRecorder::OnEncoded(const void *start, uint32_t length, timeval timestamp,
+                              bool is_keyframe) {
     if (!st) {
         return;
     }
@@ -82,7 +83,7 @@ void VideoRecorder::OnEncoded(uint8_t *start, uint32_t length, timeval timestamp
     memcpy(pkt->data, start, length);
 
     pkt->stream_index = st->index;
-    if (flags & V4L2_BUF_FLAG_KEYFRAME) {
+    if (is_keyframe) {
         pkt->flags |= AV_PKT_FLAG_KEY;
     }
 
@@ -103,7 +104,7 @@ void VideoRecorder::OnEncoded(uint8_t *start, uint32_t length, timeval timestamp
     av_packet_free(&pkt);
 }
 
-void VideoRecorder::Encode(V4L2FrameBufferRef frame_buffer) {
+void VideoRecorder::Encode(FrameBufferRef frame_buffer) {
     if (!encoder_) {
         double bits_per_pixel = format_ == V4L2_PIX_FMT_H264 ? kH264BitsPerPixel : kAv1BitsPerPixel;
         EncoderConfig config = {
@@ -125,9 +126,9 @@ void VideoRecorder::Encode(V4L2FrameBufferRef frame_buffer) {
         }
     }
 
-    encoder_->EmplaceBuffer(frame_buffer, [this, frame_buffer](V4L2FrameBufferRef encoded_buffer) {
-        OnEncoded((uint8_t *)encoded_buffer->Data(), encoded_buffer->size(),
-                  frame_buffer->timestamp(), encoded_buffer->flags());
+    encoder_->EmplaceBuffer(frame_buffer, [this, frame_buffer](FrameBufferRef encoded_buffer) {
+        OnEncoded(encoded_buffer->Data(), encoded_buffer->size(), frame_buffer->timestamp(),
+                  encoded_buffer->is_keyframe());
     });
 }
 

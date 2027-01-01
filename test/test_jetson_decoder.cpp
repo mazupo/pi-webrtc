@@ -36,10 +36,10 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    auto observer = capturer->Subscribe([&](V4L2FrameBufferRef frame_buffer) {
+    auto observer = capturer->Subscribe([&](FrameBufferRef frame_buffer) {
         printf("Camera buffer: %u\n", frame_buffer->size());
 
-        decoder->EmplaceBuffer(frame_buffer, [&](V4L2FrameBufferRef decoded_buffer) {
+        decoder->EmplaceBuffer(frame_buffer, [&](FrameBufferRef decoded_buffer) {
             if (is_finished) {
                 return;
             }

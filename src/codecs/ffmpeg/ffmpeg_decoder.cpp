@@ -6,8 +6,8 @@ extern "C" {
 #include <libavutil/pixdesc.h>
 }
 
+#include "common/frame_buffer.h"
 #include "common/logging.h"
-#include "common/v4l2_buffer.h"
 
 namespace {
 
@@ -62,8 +62,7 @@ FfmpegDecoder::~FfmpegDecoder() {
 bool FfmpegDecoder::Initialize() {
     const AVCodec *codec = avcodec_find_decoder(ToCodecId(config_.src_pix_fmt));
     if (!codec) {
-        ERROR_PRINT("No libavcodec decoder for %s",
-                    v4l2_util::FourccToString(config_.src_pix_fmt).c_str());
+        ERROR_PRINT("No libavcodec decoder for %s", FourccToString(config_.src_pix_fmt).c_str());
         return false;
     }
 
@@ -90,8 +89,7 @@ bool FfmpegDecoder::Initialize() {
         return false;
     }
 
-    INFO_PRINT("Decoding %s with libavcodec (%s).",
-               v4l2_util::FourccToString(config_.src_pix_fmt).c_str(),
+    INFO_PRINT("Decoding %s with libavcodec (%s).", FourccToString(config_.src_pix_fmt).c_str(),
                hw ? "DRM hwaccel" : "software");
     return true;
 }
@@ -114,8 +112,8 @@ bool FfmpegDecoder::UseDrmHwaccel(const AVCodec *codec) {
     return true;
 }
 
-void FfmpegDecoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                                  std::function<void(V4L2FrameBufferRef)> on_capture) {
+void FfmpegDecoder::EmplaceBuffer(FrameBufferRef frame_buffer,
+                                  std::function<void(FrameBufferRef)> on_capture) {
     // libavcodec copies a packet that does not own its data.
     packet_->data = static_cast<uint8_t *>(const_cast<void *>(frame_buffer->Data()));
     packet_->size = frame_buffer->size();
@@ -140,7 +138,7 @@ void FfmpegDecoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
 }
 
 void FfmpegDecoder::Output(const AVFrame *frame,
-                           const std::function<void(V4L2FrameBufferRef)> &on_capture) {
+                           const std::function<void(FrameBufferRef)> &on_capture) {
     if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_YUVJ420P) {
         if (!format_reported_) {
             ERROR_PRINT("Decoded frames are %s; only 8-bit 4:2:0 is supported.",
@@ -151,8 +149,7 @@ void FfmpegDecoder::Output(const AVFrame *frame,
     }
 
     int size = av_image_get_buffer_size(AV_PIX_FMT_YUV420P, frame->width, frame->height, 1);
-    auto frame_buffer =
-        V4L2FrameBuffer::Create(frame->width, frame->height, size, V4L2_PIX_FMT_YUV420);
+    auto frame_buffer = FrameBuffer::Create(frame->width, frame->height, size, V4L2_PIX_FMT_YUV420);
     av_image_copy_to_buffer(frame_buffer->MutableData(), size, frame->data, frame->linesize,
                             AV_PIX_FMT_YUV420P, frame->width, frame->height, 1);
     on_capture(frame_buffer);

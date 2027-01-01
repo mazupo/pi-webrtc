@@ -5,7 +5,7 @@
 #include <mutex>
 #include <string>
 
-void WriteYuvImage(void *start, int length, int index) {
+void WriteYuvImage(const void *start, int length, int index) {
     std::string filename = "img" + std::to_string(index) + ".yuv";
     FILE *file = fopen(filename.c_str(), "wb");
     if (file) {
@@ -32,18 +32,17 @@ int main(int argc, char *argv[]) {
     auto capturer = V4L2Capturer::Create(config);
     auto decoder = V4L2Decoder::Create({config.width, config.height, config.format, true});
 
-    auto observer = capturer->Subscribe([&](V4L2FrameBufferRef frame_buffer) {
+    auto observer = capturer->Subscribe([&](FrameBufferRef frame_buffer) {
         printf("Camera buffer: %u\n", frame_buffer->size());
 
-        decoder->EmplaceBuffer(frame_buffer, [&](V4L2FrameBufferRef decoded_buffer) {
-            auto raw_buffer = decoded_buffer->GetRawBuffer();
+        decoder->EmplaceBuffer(frame_buffer, [&](FrameBufferRef decoded_buffer) {
             if (is_finished) {
                 return;
             }
 
             if (images_nb++ < config.fps * record_sec) {
-                printf("Buffer index: %d\n  bytesused: %u\n", images_nb, raw_buffer.length);
-                WriteYuvImage(raw_buffer.start, raw_buffer.length, images_nb);
+                printf("Buffer index: %d\n  bytesused: %u\n", images_nb, decoded_buffer->size());
+                WriteYuvImage(decoded_buffer->Data(), decoded_buffer->size(), images_nb);
             } else {
                 is_finished = true;
                 cond_var.notify_all();

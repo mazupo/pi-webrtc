@@ -4,8 +4,8 @@
 
 #include <nlohmann/json.hpp>
 
-#include "common/json_field.h"
 #include "common/logging.h"
+#include "signaling/json_field.h"
 
 namespace net = boost::asio;
 using json = nlohmann::json;

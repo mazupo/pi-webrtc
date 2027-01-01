@@ -9,8 +9,8 @@ class LibyuvMjpegDecoder : public FrameProcessor {
   public:
     explicit LibyuvMjpegDecoder(DecoderConfig config);
 
-    void EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                       std::function<void(V4L2FrameBufferRef)> on_capture) override;
+    void EmplaceBuffer(FrameBufferRef frame_buffer,
+                       std::function<void(FrameBufferRef)> on_capture) override;
 
   protected:
     bool Initialize() override;

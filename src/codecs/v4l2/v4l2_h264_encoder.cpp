@@ -1,6 +1,6 @@
 #include "codecs/v4l2/v4l2_h264_encoder.h"
+#include "common/frame_buffer.h"
 #include "common/logging.h"
-#include "common/v4l2_frame_buffer.h"
 
 #include <modules/video_coding/include/video_codec_interface.h>
 #include <modules/video_coding/include/video_error_codes.h>
@@ -65,7 +65,7 @@ int32_t V4L2H264Encoder::Encode(const webrtc::VideoFrame &frame,
         return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
     }
 
-    auto v4l2_frame_buffer = V4L2FrameBufferRef(static_cast<V4L2FrameBuffer *>(frame_buffer.get()));
+    auto native_buffer = FrameBufferRef(static_cast<FrameBuffer *>(frame_buffer.get()));
 
     if (!encoder_) {
         EncoderConfig config;
@@ -73,9 +73,9 @@ int32_t V4L2H264Encoder::Encode(const webrtc::VideoFrame &frame,
         config.height = height_;
         config.fps = target_fps_;
         config.bitrate = target_bitrate_bps_;
-        config.src_pix_fmt = v4l2_frame_buffer->format();
-        config.src_plane_height = v4l2_frame_buffer->plane_height();
-        config.is_dma_src = v4l2_frame_buffer->GetDmaFd() > 0;
+        config.src_pix_fmt = native_buffer->format();
+        config.src_plane_height = native_buffer->plane_height();
+        config.is_dma_src = native_buffer->GetDmaFd() > 0;
         config.keyframe_interval = kKeyFrameIntervalFrames;
         config.idr_interval = kKeyFrameIntervalFrames;
         encoder_ = V4L2Encoder::Create(config);
@@ -85,9 +85,8 @@ int32_t V4L2H264Encoder::Encode(const webrtc::VideoFrame &frame,
         encoder_->ForceKeyFrame();
     }
 
-    encoder_->EmplaceBuffer(v4l2_frame_buffer, [this, frame](V4L2FrameBufferRef encoded_buffer) {
-        auto raw_buffer = encoded_buffer->GetRawBuffer();
-        SendFrame(frame, raw_buffer);
+    encoder_->EmplaceBuffer(native_buffer, [this, frame](FrameBufferRef encoded_buffer) {
+        SendFrame(frame, *encoded_buffer);
     });
 
     return WEBRTC_VIDEO_CODEC_OK;
@@ -116,9 +115,10 @@ webrtc::VideoEncoder::EncoderInfo V4L2H264Encoder::GetEncoderInfo() const {
     return info;
 }
 
-void V4L2H264Encoder::SendFrame(const webrtc::VideoFrame &frame, V4L2Buffer &encoded_buffer) {
-    auto encoded_image_buffer =
-        webrtc::EncodedImageBuffer::Create((uint8_t *)encoded_buffer.start, encoded_buffer.length);
+void V4L2H264Encoder::SendFrame(const webrtc::VideoFrame &frame,
+                                const FrameBuffer &encoded_buffer) {
+    auto encoded_image_buffer = webrtc::EncodedImageBuffer::Create(
+        static_cast<const uint8_t *>(encoded_buffer.Data()), encoded_buffer.size());
 
     webrtc::CodecSpecificInfo codec_specific;
     codec_specific.codecType = webrtc::kVideoCodecH264;
@@ -134,7 +134,7 @@ void V4L2H264Encoder::SendFrame(const webrtc::VideoFrame &frame, V4L2Buffer &enc
     encoded_image_.ntp_time_ms_ = frame.ntp_time_ms();
     encoded_image_.rotation_ = frame.rotation();
     encoded_image_.SetPlayoutDelay(playout_delay_);
-    encoded_image_._frameType = encoded_buffer.flags & V4L2_BUF_FLAG_KEYFRAME
+    encoded_image_._frameType = encoded_buffer.is_keyframe()
                                     ? webrtc::VideoFrameType::kVideoFrameKey
                                     : webrtc::VideoFrameType::kVideoFrameDelta;
 

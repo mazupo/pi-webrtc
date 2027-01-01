@@ -7,12 +7,12 @@
 LibyuvMjpegDecoder::LibyuvMjpegDecoder(DecoderConfig config)
     : config_(config) {}
 
-void LibyuvMjpegDecoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                                       std::function<void(V4L2FrameBufferRef)> on_capture) {
+void LibyuvMjpegDecoder::EmplaceBuffer(FrameBufferRef frame_buffer,
+                                       std::function<void(FrameBufferRef)> on_capture) {
     int width = config_.width;
     int height = config_.height;
     int y_size = width * height;
-    auto decoded = V4L2FrameBuffer::Create(width, height, y_size * 3 / 2, V4L2_PIX_FMT_YUV420);
+    auto decoded = FrameBuffer::Create(width, height, y_size * 3 / 2, V4L2_PIX_FMT_YUV420);
     uint8_t *y = decoded->MutableData();
     uint8_t *u = y + y_size;
     uint8_t *v = u + y_size / 4;

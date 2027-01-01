@@ -2,8 +2,8 @@
 #define JETSON_CODEC_
 
 #include "codecs/frame_processor.h"
+#include "common/frame_buffer.h"
 #include "common/thread_safe_queue.h"
-#include "common/v4l2_frame_buffer.h"
 
 #include <NvVideoEncoder.h>
 
@@ -16,8 +16,8 @@ class JetsonEncoder : public FrameProcessor {
     JetsonEncoder(EncoderConfig config, const char *name);
     ~JetsonEncoder() override;
 
-    void EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                       std::function<void(V4L2FrameBufferRef)> on_capture) override;
+    void EmplaceBuffer(FrameBufferRef frame_buffer,
+                       std::function<void(FrameBufferRef)> on_capture) override;
     void ForceKeyFrame();
     void SetFps(int adjusted_fps);
     void SetBitrate(int adjusted_bitrate_bps);
@@ -37,7 +37,7 @@ class JetsonEncoder : public FrameProcessor {
     std::atomic<bool> abort_;
     const char *name_;
     EncoderConfig config_;
-    ThreadSafeQueue<std::function<void(V4L2FrameBufferRef)>> capturing_tasks_;
+    ThreadSafeQueue<std::function<void(FrameBufferRef)>> capturing_tasks_;
 
     bool CreateVideoEncoder();
     bool PrepareCaptureBuffer();

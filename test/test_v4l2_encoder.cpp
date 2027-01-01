@@ -32,7 +32,7 @@ int main(int argc, char *argv[]) {
     int frame_count = 0;
     auto start_time = std::chrono::steady_clock::now();
 
-    auto observer = capturer->Subscribe([&](V4L2FrameBufferRef frame_buffer) {
+    auto observer = capturer->Subscribe([&](FrameBufferRef frame_buffer) {
         auto cam_current_time = std::chrono::steady_clock::now();
         cam_frame_count++;
 
@@ -47,7 +47,7 @@ int main(int argc, char *argv[]) {
             cam_frame_count = 0;
         }
 
-        encoder->EmplaceBuffer(frame_buffer, [&](V4L2FrameBufferRef encoded_buffer) {
+        encoder->EmplaceBuffer(frame_buffer, [&](FrameBufferRef encoded_buffer) {
             if (is_finished) {
                 return;
             }

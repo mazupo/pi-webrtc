@@ -10,8 +10,8 @@
 #include <poll.h>
 #include <sys/socket.h>
 
-#include "common/json_field.h"
 #include "common/logging.h"
+#include "signaling/json_field.h"
 
 namespace {
 

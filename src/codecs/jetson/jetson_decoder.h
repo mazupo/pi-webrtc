@@ -10,8 +10,8 @@
 #include <vector>
 
 #include "codecs/frame_processor.h"
+#include "common/frame_buffer.h"
 #include "common/thread_safe_queue.h"
-#include "common/v4l2_frame_buffer.h"
 
 #include <NvVideoDecoder.h>
 #include <nvbufsurftransform.h>
@@ -23,8 +23,8 @@ class JetsonDecoder : public FrameProcessor {
     JetsonDecoder(DecoderConfig config, std::string name);
     ~JetsonDecoder() override;
 
-    void EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                       std::function<void(V4L2FrameBufferRef)> on_capture) override;
+    void EmplaceBuffer(FrameBufferRef frame_buffer,
+                       std::function<void(FrameBufferRef)> on_capture) override;
 
   protected:
     bool Initialize() override;
@@ -52,7 +52,7 @@ class JetsonDecoder : public FrameProcessor {
     NvBufSurfTransformRect dst_rect_;
     NvBufSurfTransformParams transform_params_;
     ThreadSafeQueue<int> free_buffers_;
-    ThreadSafeQueue<std::function<void(V4L2FrameBufferRef)>> capturing_tasks_;
+    ThreadSafeQueue<std::function<void(FrameBufferRef)>> capturing_tasks_;
 
     bool CreateVideoDecoder();
     bool AllocateFrameBuffers();
@@ -60,7 +60,7 @@ class JetsonDecoder : public FrameProcessor {
     bool EnsureCapturePlane();
     bool SetupCapturePlane();
     bool PrepareCaptureBuffer();
-    void Transform(int src_dma_fd, const std::function<void(V4L2FrameBufferRef)> &on_capture);
+    void Transform(int src_dma_fd, const std::function<void(FrameBufferRef)> &on_capture);
     bool Stop();
     static bool CapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, NvBuffer *buffer,
                                        NvBuffer *shared_buffer, void *arg);

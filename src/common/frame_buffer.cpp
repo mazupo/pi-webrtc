@@ -1,4 +1,4 @@
-#include "common/v4l2_frame_buffer.h"
+#include "common/frame_buffer.h"
 #include "common/logging.h"
 
 #include <api/make_ref_counted.h>
@@ -96,61 +96,35 @@ int NvConvertToI420(int src_dma_fd, uint8_t *dst_addr, size_t dst_size, int widt
 
 } // namespace
 
-webrtc::scoped_refptr<V4L2FrameBuffer> V4L2FrameBuffer::Create(int width, int height, int size,
-                                                               uint32_t format) {
-    return webrtc::make_ref_counted<V4L2FrameBuffer>(width, height, size, format);
+webrtc::scoped_refptr<FrameBuffer> FrameBuffer::Create(int width, int height, int size,
+                                                       uint32_t format) {
+    std::unique_ptr<uint8_t, webrtc::AlignedFreeDeleter> data(
+        static_cast<uint8_t *>(webrtc::AlignedMalloc(size, kBufferAlignment)));
+    auto frame = Create(
+        width, height, {.data = data.get(), .size = static_cast<uint32_t>(size), .format = format});
+    frame->own_data_ = std::move(data);
+    return frame;
 }
 
-webrtc::scoped_refptr<V4L2FrameBuffer> V4L2FrameBuffer::Create(int width, int height,
-                                                               V4L2Buffer buffer) {
-    return webrtc::make_ref_counted<V4L2FrameBuffer>(width, height, buffer);
+webrtc::scoped_refptr<FrameBuffer> FrameBuffer::Create(int width, int height, FrameInfo info) {
+    return webrtc::make_ref_counted<FrameBuffer>(width, height, info);
 }
 
-V4L2FrameBuffer::V4L2FrameBuffer(int width, int height, uint32_t format, int size, uint32_t flags,
-                                 timeval timestamp)
+FrameBuffer::FrameBuffer(int width, int height, FrameInfo info)
     : width_(width),
       height_(height),
-      format_(format),
-      size_(size),
+      info_(info),
       stride_(width),
-      plane_height_(height),
-      flags_(flags),
-      timestamp_(timestamp),
-      buffer_({}),
-      data_(nullptr) {}
+      plane_height_(height) {}
 
-V4L2FrameBuffer::V4L2FrameBuffer(int width, int height, V4L2Buffer buffer)
-    : V4L2FrameBuffer(width, height, buffer.pix_fmt, buffer.length, buffer.flags,
-                      buffer.timestamp) {
-    buffer_ = buffer;
-}
-
-V4L2FrameBuffer::V4L2FrameBuffer(int width, int height, int size, uint32_t format)
-    : V4L2FrameBuffer(width, height, format, size, 0, {0, 0}) {
-    data_.reset(static_cast<uint8_t *>(webrtc::AlignedMalloc(size_, kBufferAlignment)));
-}
-
-V4L2FrameBuffer::~V4L2FrameBuffer() {}
-
-webrtc::VideoFrameBuffer::Type V4L2FrameBuffer::type() const { return Type::kNative; }
-
-int V4L2FrameBuffer::width() const { return width_; }
-int V4L2FrameBuffer::height() const { return height_; }
-uint32_t V4L2FrameBuffer::format() const { return format_; }
-uint32_t V4L2FrameBuffer::size() const { return size_; }
-int V4L2FrameBuffer::stride() const { return stride_; }
-int V4L2FrameBuffer::plane_height() const { return plane_height_; }
-uint32_t V4L2FrameBuffer::flags() const { return flags_; }
-timeval V4L2FrameBuffer::timestamp() const { return timestamp_; }
-
-webrtc::scoped_refptr<webrtc::I420BufferInterface> V4L2FrameBuffer::ToI420() {
+webrtc::scoped_refptr<webrtc::I420BufferInterface> FrameBuffer::ToI420() {
     webrtc::scoped_refptr<webrtc::I420Buffer> i420_buffer(
         webrtc::I420Buffer::Create(width_, height_));
     i420_buffer->InitializeData();
 
     const uint8_t *src = static_cast<const uint8_t *>(Data());
 
-    if (format_ == V4L2_PIX_FMT_YUV420) {
+    if (info_.format == V4L2_PIX_FMT_YUV420) {
         const uint8_t *src_u = src + stride_ * plane_height_;
         const uint8_t *src_v = src_u + (stride_ / 2) * (plane_height_ / 2);
         libyuv::I420Copy(src, stride_, src_u, stride_ / 2, src_v, stride_ / 2,
@@ -161,16 +135,16 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> V4L2FrameBuffer::ToI420() {
     }
 
 #if defined(USE_LIBARGUS_CAPTURE)
-    if (buffer_.dmafd > 0) {
-        if (NvConvertToI420(buffer_.dmafd, i420_buffer->MutableDataY(), size_, width_, height_) <
-            0) {
+    if (info_.dma_fd > 0) {
+        if (NvConvertToI420(info_.dma_fd, i420_buffer->MutableDataY(), info_.size, width_,
+                            height_) < 0) {
             ERROR_PRINT("NvConvertToI420 Failed");
         }
         return i420_buffer;
     }
 #endif
 
-    if (format_ == V4L2_PIX_FMT_NV12) {
+    if (info_.format == V4L2_PIX_FMT_NV12) {
         libyuv::NV12ToI420(src, stride_, src + stride_ * plane_height_, stride_,
                            i420_buffer->MutableDataY(), i420_buffer->StrideY(),
                            i420_buffer->MutableDataU(), i420_buffer->StrideU(),
@@ -178,46 +152,33 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> V4L2FrameBuffer::ToI420() {
         return i420_buffer;
     }
 
-    if (libyuv::ConvertToI420(src, size_, i420_buffer->MutableDataY(), i420_buffer->StrideY(),
+    if (libyuv::ConvertToI420(src, info_.size, i420_buffer->MutableDataY(), i420_buffer->StrideY(),
                               i420_buffer->MutableDataU(), i420_buffer->StrideU(),
                               i420_buffer->MutableDataV(), i420_buffer->StrideV(), 0, 0, width_,
-                              height_, width_, height_, libyuv::kRotate0, format_) != 0) {
+                              height_, width_, height_, libyuv::kRotate0, info_.format) != 0) {
         ERROR_PRINT("libyuv ConvertToI420 Failed");
     }
 
     return i420_buffer;
 }
 
-V4L2Buffer V4L2FrameBuffer::GetRawBuffer() { return buffer_; }
-
-const void *V4L2FrameBuffer::Data() const { return data_ ? data_.get() : buffer_.start; }
-
-uint8_t *V4L2FrameBuffer::MutableData() {
-    if (!data_) {
-        throw std::runtime_error(
-            "MutableData() is not supported for frames directly created from V4L2 buffers. Use "
-            "Clone() to create an owning (writable) copy before calling MutableData().");
+uint8_t *FrameBuffer::MutableData() {
+    if (!own_data_) {
+        throw std::runtime_error("This frame does not own its memory; write into a Clone().");
     }
-    return data_.get();
+    return own_data_.get();
 }
 
-int V4L2FrameBuffer::GetDmaFd() const { return buffer_.dmafd; }
-
-void V4L2FrameBuffer::SetTimestamp(timeval timestamp) { timestamp_ = timestamp; }
-
-void V4L2FrameBuffer::SetLayout(int stride, int plane_height) {
+void FrameBuffer::SetLayout(int stride, int plane_height) {
     stride_ = stride;
     plane_height_ = plane_height;
 }
 
-webrtc::scoped_refptr<V4L2FrameBuffer> V4L2FrameBuffer::Clone() const {
-    auto clone = webrtc::make_ref_counted<V4L2FrameBuffer>(width_, height_, size_, format_);
-
-    memcpy(clone->MutableData(), Data(), size_);
-
+webrtc::scoped_refptr<FrameBuffer> FrameBuffer::Clone() const {
+    auto clone = Create(width_, height_, info_.size, info_.format);
+    memcpy(clone->MutableData(), Data(), info_.size);
     clone->SetLayout(stride_, plane_height_);
-    clone->flags_ = flags_;
-    clone->timestamp_ = timestamp_;
-
+    clone->info_.is_keyframe = info_.is_keyframe;
+    clone->info_.timestamp = info_.timestamp;
     return clone;
 }

@@ -16,8 +16,8 @@ extern "C" {
 }
 
 #include "codecs/jpeg/libjpeg_encoder.h"
+#include "common/frame_buffer.h"
 #include "common/logging.h"
-#include "common/v4l2_frame_buffer.h"
 #include "recorder/media_files.h"
 
 namespace fs = std::filesystem;
@@ -214,7 +214,7 @@ RecorderManager::RecorderManager(RecorderConfig config)
 
 void RecorderManager::SubscribeVideoSource() {
     video_subscription_ = video_src_->Subscribe(
-        [this](V4L2FrameBufferRef buffer) {
+        [this](FrameBufferRef buffer) {
             has_video_ = true;
             last_frame_at_ = std::chrono::steady_clock::now();
             // Files are opened and closed by the rotation thread, never by this one.

@@ -10,7 +10,7 @@ extern "C" {
 #include "capturer/capture_config.h"
 #include "capturer/video_capturer.h"
 #include "codecs/frame_processor.h"
-#include "common/v4l2_frame_buffer.h"
+#include "common/frame_buffer.h"
 
 class RtspCapturer : public VideoCapturer {
   public:
@@ -32,7 +32,7 @@ class RtspCapturer : public VideoCapturer {
     bool Capture() override;
     void Close() override;
     void OpenStream();
-    void OnFrame(V4L2FrameBufferRef frame_buffer, timeval timestamp);
+    void OnFrame(FrameBufferRef frame_buffer, timeval timestamp);
     static int Interrupt(void *opaque);
 };
 

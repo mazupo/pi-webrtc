@@ -2,9 +2,9 @@
 
 #include <cstring>
 
+#include "common/frame_buffer.h"
 #include "common/latency_tracer.h"
 #include "common/logging.h"
-#include "common/v4l2_buffer.h"
 
 std::unique_ptr<JetsonScaler> JetsonScaler::Create(ScalerConfig config) {
     auto scaler = std::make_unique<JetsonScaler>(config);
@@ -91,8 +91,8 @@ void JetsonScaler::Start() {
     worker_->Run();
 }
 
-void JetsonScaler::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                                 std::function<void(V4L2FrameBufferRef)> on_capture) {
+void JetsonScaler::EmplaceBuffer(FrameBufferRef frame_buffer,
+                                 std::function<void(FrameBufferRef)> on_capture) {
     if (abort_) {
         return;
     }
@@ -136,11 +136,8 @@ void JetsonScaler::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
     CaptureTask task;
     task.dst_dma_fd = dst_dma_fd;
     task.callback = [this, dst_dma_fd, on_capture]() {
-        auto v4l2_buffer =
-            V4L2Buffer::FromCapturedPlane(nullptr, 0, dst_dma_fd, 0, V4L2_PIX_FMT_NV12);
-        auto scaled_frame =
-            V4L2FrameBuffer::Create(config_.dst_width, config_.dst_height, v4l2_buffer);
-        on_capture(scaled_frame);
+        on_capture(FrameBuffer::Create(config_.dst_width, config_.dst_height,
+                                       {.dma_fd = dst_dma_fd, .format = V4L2_PIX_FMT_NV12}));
         free_buffers_.push(dst_dma_fd);
     };
 
@@ -156,7 +153,7 @@ void JetsonScaler::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
     }
 }
 
-NvBufSurface *JetsonScaler::UploadToSurface(const V4L2FrameBufferRef &frame_buffer) {
+NvBufSurface *JetsonScaler::UploadToSurface(const FrameBufferRef &frame_buffer) {
     const uint32_t format = frame_buffer->format();
     if (!upload_surface_) {
         NvBufSurfaceColorFormat color_format;
@@ -166,7 +163,7 @@ NvBufSurface *JetsonScaler::UploadToSurface(const V4L2FrameBufferRef &frame_buff
             color_format = NVBUF_COLOR_FORMAT_YUYV;
         } else {
             ERROR_PRINT("The Jetson scaler cannot read %s frames from CPU memory",
-                        v4l2_util::FourccToString(format).c_str());
+                        FourccToString(format).c_str());
             abort_ = true;
             return nullptr;
         }
@@ -193,7 +190,7 @@ NvBufSurface *JetsonScaler::UploadToSurface(const V4L2FrameBufferRef &frame_buff
             return nullptr;
         }
         INFO_PRINT("Copying %s frames from CPU memory to the hardware scaler",
-                   v4l2_util::FourccToString(format).c_str());
+                   FourccToString(format).c_str());
     }
 
     // Where each plane of the frame starts, and its bytes per row.
@@ -213,7 +210,7 @@ NvBufSurface *JetsonScaler::UploadToSurface(const V4L2FrameBufferRef &frame_buff
     if (!src || frame_buffer->size() < frame_size) {
         ERROR_PRINT("Dropped a %u-byte frame; a %dx%d %s frame needs %u bytes",
                     frame_buffer->size(), config_.src_width, config_.src_height,
-                    v4l2_util::FourccToString(format).c_str(), frame_size);
+                    FourccToString(format).c_str(), frame_size);
         return nullptr;
     }
 

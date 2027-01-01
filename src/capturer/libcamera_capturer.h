@@ -9,7 +9,7 @@
 
 #include "capturer/capture_config.h"
 #include "capturer/video_capturer.h"
-#include "common/v4l2_frame_buffer.h"
+#include "common/frame_buffer.h"
 
 class LibcameraCapturer : public VideoCapturer {
   public:

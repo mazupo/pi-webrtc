@@ -101,7 +101,7 @@ struct CaptureInfo {
 };
 
 // Carries the sensor timestamp across stages that replace the frame buffer (ScaleTrackSource
-// builds a fresh I420Buffer, dropping V4L2FrameBuffer::timestamp()). Keyed on the timestamp_us the
+// builds a fresh I420Buffer, dropping FrameBuffer::timestamp()). Keyed on the timestamp_us the
 // track source assigns, which VideoStreamEncoder passes through to Encode() unchanged. Call it for
 // the frames that are actually delivered, so that a frame AdaptFrame() rejected does not read as a
 // missing one later.
