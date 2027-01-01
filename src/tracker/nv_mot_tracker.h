@@ -5,6 +5,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "common/drop_counter.h"
 #include "common/nvidia/nv_dma_buffer.h"
 #include "tracker/base_tracker.h"
 
@@ -28,6 +29,7 @@ class NvMotTracker : public BaseTracker {
     bool has_picture_ = false;
     uint32_t max_targets_ = 150;
     uint32_t frame_num_ = 0;
+    DropCounter failures_;
     std::unordered_map<int, std::string> labels_;
 
     NvMotTracker() = default;

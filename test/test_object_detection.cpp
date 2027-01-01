@@ -25,7 +25,7 @@ class SlowDetector : public BaseDetector {
     explicit SlowDetector(std::vector<int64_t> &seen)
         : seen_(seen) {}
 
-    DetectionResults Detect(const FrameBufferRef &frame) override {
+    std::optional<DetectionResults> Detect(const FrameBufferRef &frame) override {
         seen_.push_back(frame->timestamp().tv_usec);
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         DetectionResults results;
@@ -118,9 +118,39 @@ void TestStop() {
     Check(seen.empty(), "a camera that outlives it gives no more frames");
 }
 
+// Fails from the third frame on.
+class BrokenDetector : public BaseDetector {
+  public:
+    std::optional<DetectionResults> Detect(const FrameBufferRef &) override {
+        return ++count_ < 3 ? std::optional<DetectionResults>(std::in_place) : std::nullopt;
+    }
+
+  private:
+    int count_ = 0;
+};
+
+void TestBrokenModel() {
+    std::cout << "a model that breaks" << std::endl;
+    auto camera = std::make_shared<FakeCamera>();
+    ObjectDetection detection(camera, std::make_unique<BrokenDetector>(), "", true, true);
+    int answers = 0;
+    const auto subscription = detection.Subscribe([&](const DetectionResults &) {
+        ++answers;
+    });
+    bool worked = false;
+    for (int i = 1; i <= 5; ++i) {
+        camera->Give(Frame(i));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        worked = worked || (i == 2 && detection.GetLatestResults());
+    }
+    Check(worked && answers == 2, "a failure is not an answer without objects");
+    Check(!detection.GetLatestResults(), "and the last answer goes away");
+}
+
 } // namespace
 
 int main() {
+    TestBrokenModel();
     TestNewestFrame();
     TestStop();
     std::cout << (g_failures ? "FAILED" : "passed") << std::endl;

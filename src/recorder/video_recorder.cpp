@@ -85,13 +85,14 @@ FrameBufferRef VideoRecorder::Copy(const FrameBufferRef &frame) {
 }
 
 void VideoRecorder::OnStart() {
-    {
-        std::lock_guard<std::mutex> lock(encoder_mtx_);
-        // The old encoder can still deliver frames until it is gone.
-        encoder_.reset();
-        base_time_initialized = false;
-    }
+    base_time_initialized = false;
     frame_buffer_queue.clear();
+}
+
+void VideoRecorder::OnStop() {
+    std::lock_guard<std::mutex> lock(encoder_mtx_);
+    // It may still deliver frames.
+    encoder_.reset();
 }
 
 void VideoRecorder::OnEncoded(const void *start, uint32_t length, timeval timestamp,

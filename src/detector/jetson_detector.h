@@ -3,6 +3,7 @@
 
 #include <memory>
 
+#include "common/drop_counter.h"
 #include "detector/base_detector.h"
 #include "detector/detector_config.h"
 #include "detector/output_reader.h"
@@ -15,7 +16,7 @@ class JetsonDetector : public BaseDetector {
 
     ~JetsonDetector() override;
 
-    DetectionResults Detect(const FrameBufferRef &frame) override;
+    std::optional<DetectionResults> Detect(const FrameBufferRef &frame) override;
 
   private:
     struct TrtEngine;
@@ -24,10 +25,12 @@ class JetsonDetector : public BaseDetector {
     std::unique_ptr<TrtEngine> engine_;
     int infer_width_ = 0;
     int infer_height_ = 0;
+    DropCounter failures_;
 
     explicit JetsonDetector(const DetectorConfig &config);
 
     bool InitEngine();
+    bool RunModel(const FrameBufferRef &frame, const PictureFit &fit);
 };
 
 #endif // JETSON_DETECTOR_H_

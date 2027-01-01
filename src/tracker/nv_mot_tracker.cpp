@@ -169,11 +169,14 @@ void NvMotTracker::Track(DetectionResults &results) {
     if (mapped) {
         NvBufSurfaceUnMapEglImage(picture_->surface(), 0);
     }
-    results.boxes.clear();
     if (status != NvMOTStatus_OK) {
-        ERROR_PRINT("NvMOT_Process failed (status=%d)", static_cast<int>(status));
+        if (const int count = failures_.Add()) {
+            ERROR_PRINT("The tracker failed on %d frames (status %d)", count,
+                        static_cast<int>(status));
+        }
         return;
     }
+    results.boxes.clear();
     for (uint32_t i = 0; i < tracked_list.numFilled; ++i) {
         const auto &object = tracked_list.list[i];
         results.boxes.push_back({object.bbox.x, object.bbox.y, object.bbox.width,

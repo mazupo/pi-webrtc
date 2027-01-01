@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "common/logging.h"
+#include "common/utc_time.h"
 
 #if defined(USE_DEEPSTREAM)
 #include <yaml-cpp/yaml.h>
@@ -39,34 +40,42 @@ ObjectDetection::ObjectDetection(std::shared_ptr<VideoCapturer> source,
       tracker_config_(CheckedTrackerConfig(tracker_config)),
       running_(running),
       overlay_(overlay),
-      worker_("Object detection", [this](const FrameBufferRef &frame) {
+      worker_("Object detection", [this](const Frame &frame) {
           Handle(frame);
       }) {
     subscription_ = source_->Subscribe(
         [this](const FrameBufferRef &frame) {
             if (running_ && frame->GetDmaFd() > 0) {
-                worker_.Put(frame);
+                worker_.Put({frame, UtcMs()});
             }
         },
         source_->has_sub_stream() ? 1 : 0);
 }
 
-void ObjectDetection::Handle(const FrameBufferRef &frame) {
+void ObjectDetection::Handle(const Frame &frame) {
+    const auto &picture = frame.buffer;
     if (!tracker_config_.empty() &&
-        (frame->width() != tracker_width_ || frame->height() != tracker_height_)) {
-        CreateTracker(frame->width(), frame->height());
+        (picture->width() != tracker_width_ || picture->height() != tracker_height_)) {
+        CreateTracker(picture->width(), picture->height());
         return; // the camera may reuse this frame by now
     }
 
     // Copies the picture before the camera reuses it.
     if (tracker_) {
-        tracker_->SetPicture(frame);
+        tracker_->SetPicture(picture);
     }
-    auto results = detector_->Detect(frame);
+    auto answer = detector_->Detect(picture);
+    if (!answer) {
+        latest_results_ = nullptr;
+        return;
+    }
+    auto results = std::make_shared<DetectionResults>(std::move(*answer));
+    results->utc_ms = frame.utc_ms;
     if (tracker_) {
-        tracker_->Track(results);
+        tracker_->Track(*results);
     }
-    latest_results_ = std::make_shared<const DetectionResults>(std::move(results));
+    latest_results_ = results;
+    results_subject_.Next(*results);
 }
 
 // Once per size: an RTSP camera has none before its first frame, and may change it.

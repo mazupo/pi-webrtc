@@ -19,6 +19,8 @@ template <typename T> class Recorder {
 
     virtual void OnBuffer(T buffer) = 0;
     virtual void OnStart() {};
+    // No packets after it.
+    virtual void OnStop() {};
 
     bool AddStream(AVFormatContext *output_fmt_ctx) {
         avcodec_free_context(&encoder);
@@ -36,9 +38,12 @@ template <typename T> class Recorder {
     }
 
     void OnPacketed(OnPacketedFunc fn) { on_packeted = fn; }
+    // Only in OnPacketed().
+    AVRational time_base() const { return st->time_base; }
 
     void Stop() {
         worker.reset();
+        OnStop();
         avcodec_free_context(&encoder);
     }
 

@@ -199,29 +199,39 @@ bool JetsonDetector::InitEngine() {
     return engine_->reader != nullptr;
 }
 
-DetectionResults JetsonDetector::Detect(const FrameBufferRef &frame) {
-    DetectionResults results;
-    results.src_width = frame->width();
-    results.src_height = frame->height();
-    results.timestamp_us =
-        frame->timestamp().tv_sec * int64_t{1000000} + frame->timestamp().tv_usec;
-
-    const auto fit = PictureFit::Of(frame->width(), frame->height(), infer_width_, infer_height_,
-                                    config_.stretch);
+bool JetsonDetector::RunModel(const FrameBufferRef &frame, const PictureFit &fit) {
     const auto &picture = static_cast<NvDmaBuffer *>(frame->token())->picture();
     WriteModelInput(picture, {fit.left, fit.top, fit.width, fit.height},
                     static_cast<float *>(engine_->d_input), infer_width_, infer_height_,
                     config_.bgr, config_.mean, config_.std_dev, engine_->stream);
     if (!engine_->context->enqueueV3(engine_->stream)) {
-        ERROR_PRINT("TensorRT enqueueV3 failed");
-        return results;
+        return false;
     }
     for (auto &output : engine_->outputs) {
-        cudaMemcpyAsync(output.h_data.data(), output.d_data, output.h_data.size() * sizeof(float),
-                        cudaMemcpyDeviceToHost, engine_->stream);
+        if (cudaMemcpyAsync(output.h_data.data(), output.d_data,
+                            output.h_data.size() * sizeof(float), cudaMemcpyDeviceToHost,
+                            engine_->stream) != cudaSuccess) {
+            return false;
+        }
     }
-    cudaStreamSynchronize(engine_->stream);
+    return cudaStreamSynchronize(engine_->stream) == cudaSuccess;
+}
 
+std::optional<DetectionResults> JetsonDetector::Detect(const FrameBufferRef &frame) {
+    const auto fit = PictureFit::Of(frame->width(), frame->height(), infer_width_, infer_height_,
+                                    config_.stretch);
+    if (!RunModel(frame, fit)) {
+        if (const int count = failures_.Add()) {
+            ERROR_PRINT("%s failed on %d frames. CUDA says: %s", config_.model.c_str(), count,
+                        cudaGetErrorString(cudaGetLastError()));
+        }
+        return std::nullopt;
+    }
+    DetectionResults results;
     results.boxes = engine_->reader->Read(fit);
+    results.src_width = frame->width();
+    results.src_height = frame->height();
+    results.timestamp_us =
+        frame->timestamp().tv_sec * int64_t{1000000} + frame->timestamp().tv_usec;
     return results;
 }

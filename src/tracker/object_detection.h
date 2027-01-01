@@ -18,10 +18,15 @@ class ObjectDetection {
     ObjectDetection(std::shared_ptr<VideoCapturer> source, std::unique_ptr<BaseDetector> detector,
                     const std::string &tracker_config, bool running, bool overlay);
 
-    // Null before the first answer.
+    // Null before the first answer, and if the model fails.
     std::shared_ptr<const DetectionResults> GetLatestResults() const {
         std::lock_guard<std::mutex> lock(state_mutex_);
         return latest_results_;
+    }
+
+    // On the detection thread.
+    Subscription Subscribe(Subject<DetectionResults>::Callback callback) {
+        return results_subject_.Subscribe(std::move(callback));
     }
 
     void SetOverlay(bool overlay) { overlay_ = overlay; }
@@ -34,16 +39,21 @@ class ObjectDetection {
     const bool running_;
     std::atomic<bool> overlay_;
     std::shared_ptr<const DetectionResults> latest_results_;
+    Subject<DetectionResults> results_subject_;
 
     // Worker only.
     std::unique_ptr<BaseTracker> tracker_;
     int tracker_width_ = 0;
     int tracker_height_ = 0;
 
-    NewestWorker<FrameBufferRef> worker_;
+    struct Frame {
+        FrameBufferRef buffer;
+        int64_t utc_ms;
+    };
+    NewestWorker<Frame> worker_;
     Subscription subscription_; // must be last
 
-    void Handle(const FrameBufferRef &frame);
+    void Handle(const Frame &frame);
     void CreateTracker(int width, int height);
 };
 

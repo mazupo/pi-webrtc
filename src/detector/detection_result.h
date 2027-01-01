@@ -18,6 +18,7 @@ struct BBox {
 struct DetectionResults {
     std::vector<BBox> boxes;
     int64_t timestamp_us = 0; // of the frame
+    int64_t utc_ms = 0;       // when the frame came
     int src_width = 0;        // resolution the box coordinates are based on
     int src_height = 0;
 };

@@ -61,7 +61,11 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    for (const auto &box : detector->Detect(picture).boxes) {
+    const auto results = detector->Detect(picture);
+    if (!results) {
+        return 1;
+    }
+    for (const auto &box : results->boxes) {
         printf("%.3f %s %.1f %.1f %.1f %.1f\n", box.confidence, box.label.c_str(), box.x, box.y,
                box.w, box.h);
     }

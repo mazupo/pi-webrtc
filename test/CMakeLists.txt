@@ -13,6 +13,7 @@ function(add_device_test name)
 endfunction()
 
 add_unit_test(test_delivery_inbox rtc)
+add_unit_test(test_detection_recorder recorder)
 add_unit_test(test_gamepad_endpoint ipc)
 add_unit_test(test_ipc_endpoints ipc)
 add_unit_test(test_media_files recorder)
