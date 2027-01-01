@@ -40,6 +40,8 @@ The messages are Protocol Buffers, defined in [packet.proto](https://github.com/
 | `control_camera` | Changes an image control, such as brightness | None |
 | `start_recording` | Starts on-demand recording | `recording`, with `is_recording: true` and the file path |
 | `stop_recording` | Stops on-demand recording | `recording`, with `is_recording: false` and the file path |
+| `set_detection` | Turns object detection or its boxes on or off | The detections |
+| `get_detections` | Asks what the cameras see now | The detections |
 | `query_file` | Lists recordings | The file list |
 | `transfer_file` | Sends part of a recording | Up to 1 MiB of the file |
 | `disconnect` | Tells the device that the client is leaving. MQTT only. | None |
@@ -48,7 +50,7 @@ Every request has a `request_id`. The device puts the same id on its answer, so 
 
 An answer can get lost while the device reconnects. If no answer comes in a few seconds, send the request again.
 
-A snapshot or file part fails with the reason `busy` while 4 MiB of snapshots and file parts already wait to go out. Wait a moment, then ask again.
+A snapshot, file part, file list or list of detections fails with the reason `busy` while 4 MiB of answers already wait to go out. Wait a moment, then ask again.
 
 ### Download a file
 

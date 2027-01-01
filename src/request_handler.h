@@ -20,11 +20,11 @@ class RequestHandler : public RequestSink {
   public:
     static std::unique_ptr<RequestHandler>
     Create(std::shared_ptr<VideoCapturer> camera, int stream_idx,
-           std::vector<std::shared_ptr<ObjectDetection>> detections,
+           std::map<std::string, std::shared_ptr<ObjectDetection>> detections,
            std::vector<std::string> record_paths, std::vector<std::string> ondemand_paths);
 
     RequestHandler(std::shared_ptr<VideoCapturer> camera, int stream_idx,
-                   std::vector<std::shared_ptr<ObjectDetection>> detections,
+                   std::map<std::string, std::shared_ptr<ObjectDetection>> detections,
                    std::vector<std::string> record_paths, std::vector<std::string> ondemand_paths);
 
     void SetOnDemandRecorder(std::shared_ptr<RecorderManager> recorder);
@@ -41,11 +41,12 @@ class RequestHandler : public RequestSink {
     void ControlCamera(const protocol::ControlCameraRequest &request);
     void StartRecording(const Answer &answer);
     void StopRecording(const Answer &answer);
-    void ToggleTracking(const protocol::ToggleTrackingRequest &request, const Answer &answer);
+    void SetDetection(const protocol::SetDetectionRequest &request, const Answer &answer);
+    void GetDetections(const std::string &camera, const Answer &answer);
 
     std::shared_ptr<VideoCapturer> camera_; // the first one
     int stream_idx_;
-    std::vector<std::shared_ptr<ObjectDetection>> detections_;
+    std::map<std::string, std::shared_ptr<ObjectDetection>> detections_; // by camera alias
     std::vector<std::string> record_paths_;
     std::vector<std::string> ondemand_paths_;
     std::weak_ptr<RecorderManager> ondemand_recorder_;

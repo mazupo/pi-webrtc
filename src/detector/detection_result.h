@@ -1,6 +1,8 @@
 #ifndef DETECTION_RESULT_H_
 #define DETECTION_RESULT_H_
 
+#include <chrono>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -17,9 +19,10 @@ struct BBox {
 
 struct DetectionResults {
     std::vector<BBox> boxes;
-    int64_t timestamp_us = 0; // of the frame
-    int64_t utc_ms = 0;       // when the frame came
-    int src_width = 0;        // resolution the box coordinates are based on
+    int64_t timestamp_us = 0;
+    int64_t utc_ms = 0;
+    std::chrono::steady_clock::time_point came_at{};
+    int src_width = 0; // the boxes are for this size
     int src_height = 0;
 };
 

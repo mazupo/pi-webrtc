@@ -326,7 +326,7 @@ void Conductor::InitializeDataChannels(webrtc::scoped_refptr<RtcPeer> peer) {
 
 void Conductor::InitializeRequestHandler() {
     std::vector<std::string> record_paths, ondemand_paths;
-    std::vector<std::shared_ptr<ObjectDetection>> detections;
+    std::map<std::string, std::shared_ptr<ObjectDetection>> detections;
     for (const auto &camera : camera_instances_) {
         if (camera.args.enable_record && !camera.args.recorder.path.empty()) {
             record_paths.push_back(camera.args.recorder.path);
@@ -335,7 +335,7 @@ void Conductor::InitializeRequestHandler() {
             ondemand_paths.push_back(camera.args.record_ondemand_path);
         }
         if (camera.detection) {
-            detections.push_back(camera.detection);
+            detections[camera.args.alias] = camera.detection;
         }
     }
     const auto &first = camera_instances_.front();

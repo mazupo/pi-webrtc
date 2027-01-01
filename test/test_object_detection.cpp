@@ -144,12 +144,50 @@ void TestBrokenModel() {
         worked = worked || (i == 2 && detection.GetLatestResults());
     }
     Check(worked && answers == 2, "a failure is not an answer without objects");
-    Check(!detection.GetLatestResults(), "and the last answer goes away");
+    Check(!detection.GetLatestResults() && detection.failed(), "and the last answer goes away");
+    detection.SetRunning(false);
+    Check(!detection.failed(), "off: no longer failed");
+}
+
+void TestSwitch() {
+    std::cout << "switched off and on" << std::endl;
+    std::vector<int64_t> seen;
+    auto camera = std::make_shared<FakeCamera>();
+    auto detection = Detect(camera, seen, false);
+    int answers = 0;
+    const auto subscription = detection->Subscribe([&](const DetectionResults &) {
+        ++answers;
+    });
+    const auto give = [&](int number, int wait_ms) {
+        camera->Give(Frame(number));
+        std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
+    };
+
+    detection->SetRunning(true);
+    give(1, 80);
+    Check(detection->GetLatestResults() && answers == 1, "looks once it is on");
+
+    give(2, 20);
+    detection->SetRunning(false);
+    Check(!detection->GetLatestResults(), "off: the last answer goes away at once");
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    Check(!detection->GetLatestResults() && answers == 1, "and the one in work does not come back");
+    give(3, 80);
+    Check(seen.size() == 2, "off: reads no frames");
+
+    detection->SetRunning(true);
+    detection->SetRunning(true);
+    give(4, 80);
+    const auto results = detection->GetLatestResults();
+    Check(results && results->timestamp_us == 4, "on again");
+    detection->SetRunning(true);
+    Check(detection->GetLatestResults() == results, "on twice changes nothing");
 }
 
 } // namespace
 
 int main() {
+    TestSwitch();
     TestBrokenModel();
     TestNewestFrame();
     TestStop();
