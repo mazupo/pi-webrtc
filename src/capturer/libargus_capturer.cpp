@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -63,12 +62,6 @@ std::shared_ptr<LibargusCapturer> LibargusCapturer::Create(VideoCaptureConfig co
 LibargusCapturer::LibargusCapturer(VideoCaptureConfig config)
     : VideoCapturer(config, config.camera, config.num_streams),
       config_(config) {
-    // Not in Open(), which runs on a thread of its own.
-    if (const char *x11 = getenv("DISPLAY"); x11 && *x11) {
-        INFO_PRINT("Ignoring DISPLAY=%s; capturing on the Tegra device display.", x11);
-        unsetenv("DISPLAY");
-    }
-
     for (int i = 0; i < num_streams_; i++) {
         stream_handlers_.push_back(std::make_unique<StreamHandler>(*this, i));
     }
@@ -110,10 +103,6 @@ void LibargusCapturer::Close() {
         handler->StopCapture();
     }
     ClearFrames();
-    wait_.For(kLastFrames);
-    for (auto &handler : stream_handlers_) {
-        handler->ReleaseBuffers();
-    }
     output_streams_.clear();
     request_.reset();
     capture_session_.reset();
@@ -227,37 +216,16 @@ bool LibargusCapturer::StreamHandler::PrepareBuffers(Argus::OutputStream *stream
     }
 
     for (int i = 0; i < kBufferCount; i++) {
-        buffers_.push_back(std::make_unique<CaptureBuffer>());
-        CaptureBuffer &buffer = *buffers_.back();
-
-        // NV12 block-linear is what NVENC consumes, so nothing downstream has to convert.
-        NvBufSurfaceAllocateParams params{};
-        params.params.width = width();
-        params.params.height = height();
-        params.params.colorFormat = NVBUF_COLOR_FORMAT_NV12;
-        params.params.layout = NVBUF_LAYOUT_BLOCK_LINEAR;
-        params.params.memType = NVBUF_MEM_SURFACE_ARRAY;
-        params.memtag = NvBufSurfaceTag_CAMERA;
-
-        if (NvBufSurfaceAllocate(&buffer.surface, 1, &params) != 0 || !buffer.surface) {
-            ERROR_PRINT("Failed to allocate NvBuffer for the capture pool");
-            return false;
+        // The same memory each time the camera opens, as an encoder can only know so many buffers.
+        if (i == static_cast<int>(buffers_.size())) {
+            auto memory = NvDmaBuffer::Create(width(), height());
+            if (!memory) {
+                return false;
+            }
+            buffers_.push_back(std::make_unique<CaptureBuffer>(std::move(memory)));
         }
-        buffer.surface->numFilled = 1;
-        buffer.dma_fd = static_cast<int>(buffer.surface->surfaceList[0].bufferDesc);
-
-        if (NvBufSurfaceMapEglImage(buffer.surface, 0) != 0) {
-            ERROR_PRINT("NvBufSurfaceMapEglImage failed for fd %d", buffer.dma_fd);
-            return false;
-        }
-
-        EGLImageKHR egl_image = buffer.surface->surfaceList[0].mappedAddr.eglImage;
-        if (egl_image == EGL_NO_IMAGE_KHR) {
-            ERROR_PRINT("Failed to map an EGLImage for fd %d", buffer.dma_fd);
-            return false;
-        }
-
-        ibuffer_settings->setEGLImage(egl_image);
+        CaptureBuffer &buffer = *buffers_[i];
+        ibuffer_settings->setEGLImage(buffer.memory->surface()->surfaceList[0].mappedAddr.eglImage);
         ibuffer_settings->setEGLDisplay(egl_display);
         buffer.argus_buffer.reset(i_buffer_stream_->createBuffer(buffer_settings.get()));
 
@@ -278,13 +246,6 @@ bool LibargusCapturer::StreamHandler::PrepareBuffers(Argus::OutputStream *stream
     }
 
     return true;
-}
-
-FrameBufferRef LibargusCapturer::StreamHandler::WrapBuffer(int dma_fd, timeval timestamp) const {
-    const uint32_t size = width() * height() * 3 / 2;
-    return FrameBuffer::Create(
-        width(), height(),
-        {.size = size, .dma_fd = dma_fd, .format = V4L2_PIX_FMT_NV12, .timestamp = timestamp});
 }
 
 void LibargusCapturer::StreamHandler::CaptureImage() {
@@ -319,22 +280,29 @@ void LibargusCapturer::StreamHandler::CaptureImage() {
             const_cast<Argus::CaptureMetadata *>(ibuffer->getMetadata()))) {
         timestamp = ToTimeval(metadata->getSensorTimestamp());
     }
-    // A fresh handle per capture. It costs one small allocation and keeps consumers that are still
-    // holding the previous frame from seeing its timestamp rewritten when Argus hands the same pool
-    // slot back a few captures later.
-    auto frame_buffer = WrapBuffer(capture_buffer->dma_fd, timestamp);
+    auto frame_buffer = capture_buffer->memory->ToFrame(timestamp);
+    // Argus fills the buffer again when nobody holds the frame.
+    frame_buffer->SetToken(std::shared_ptr<NvDmaBuffer>(
+        capture_buffer->memory.get(),
+        [buffer, returns = returns_, keep = capture_buffer->memory](NvDmaBuffer *) {
+            std::lock_guard<std::mutex> lock(returns->mutex);
+            if (returns->stream) {
+                returns->stream->releaseBuffer(buffer);
+            }
+        }));
 
     if (latency::Enabled()) {
         latency::RecordCapture(latency::SensorUs(timestamp), latency::NowUs());
     }
 
     capturer_.Publish(frame_buffer, stream_idx_);
-
-    i_buffer_stream_->releaseBuffer(buffer);
 }
 
 void LibargusCapturer::StreamHandler::StartCapture() {
     failures_ = 0;
+    // A new one, as old frames may still hold buffers of the last stream.
+    returns_ = std::make_shared<Returns>();
+    returns_->stream = i_buffer_stream_;
     INFO_PRINT("stream %d initialized: %dx%d (zero-copy, %d buffers)", stream_idx_, width(),
                height(), kBufferCount);
 
@@ -345,22 +313,7 @@ void LibargusCapturer::StreamHandler::StartCapture() {
     worker_->Run();
 }
 
-void LibargusCapturer::StreamHandler::ReleaseBuffers() {
-    for (auto &buffer : buffers_) {
-        buffer->argus_buffer.reset();
-
-        if (buffer->surface) {
-            NvBufSurfaceUnMapEglImage(buffer->surface, 0);
-            NvBufSurfaceDestroy(buffer->surface);
-        }
-    }
-    buffers_.clear();
-}
-
-LibargusCapturer::StreamHandler::~StreamHandler() {
-    StopCapture();
-    ReleaseBuffers();
-}
+LibargusCapturer::StreamHandler::~StreamHandler() { StopCapture(); }
 
 void LibargusCapturer::StreamHandler::StopCapture() {
     if (i_buffer_stream_) {
@@ -368,6 +321,13 @@ void LibargusCapturer::StreamHandler::StopCapture() {
         i_buffer_stream_->endOfStream();
     }
     worker_.reset();
+    if (returns_) {
+        std::lock_guard<std::mutex> lock(returns_->mutex);
+        returns_->stream = nullptr;
+    }
+    for (auto &buffer : buffers_) {
+        buffer->argus_buffer.reset();
+    }
     i_buffer_stream_ = nullptr;
 }
 

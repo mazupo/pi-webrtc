@@ -100,6 +100,10 @@ void Run(const AppConfig &args) {
 } // namespace
 
 int main(int argc, char *argv[]) {
+#if defined(JETSON_PLATFORM)
+    // Jetson buffers need the EGL of the device, not of a desktop or ssh -X.
+    unsetenv("DISPLAY");
+#endif
     // OpenSSL raises it on a reset connection; libmosquitto stopped ignoring it in 2.0.15.
     std::signal(SIGPIPE, SIG_IGN);
 

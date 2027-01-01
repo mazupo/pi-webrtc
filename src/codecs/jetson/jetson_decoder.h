@@ -11,10 +11,10 @@
 
 #include "codecs/frame_processor.h"
 #include "common/frame_buffer.h"
+#include "common/nvidia/nv_dma_buffer.h"
 #include "common/thread_safe_queue.h"
 
 #include <NvVideoDecoder.h>
-#include <nvbufsurftransform.h>
 
 class JetsonDecoder : public FrameProcessor {
   public:
@@ -41,17 +41,16 @@ class JetsonDecoder : public FrameProcessor {
     std::vector<uint32_t> free_inputs_;
     std::string name_;
     DecoderConfig config_;
-    uint32_t frame_size_;
     std::atomic<bool> abort_;
     std::atomic<bool> capture_ready_;
     // When the first frame was queued while waiting for the stream size.
     std::chrono::steady_clock::time_point first_input_time_;
     bool waiting_for_size_;
     bool warned_slow_start_;
-    NvBufSurfTransformRect src_rect_;
-    NvBufSurfTransformRect dst_rect_;
-    NvBufSurfTransformParams transform_params_;
-    ThreadSafeQueue<int> free_buffers_;
+    // The buffers of the capture plane. Null if CUDA cannot read them.
+    std::vector<std::unique_ptr<CudaPicture>> decoded_;
+    CudaStream stream_;
+    std::shared_ptr<NvBufferQueue> free_buffers_;
     ThreadSafeQueue<std::function<void(FrameBufferRef)>> capturing_tasks_;
 
     bool CreateVideoDecoder();
@@ -60,7 +59,7 @@ class JetsonDecoder : public FrameProcessor {
     bool EnsureCapturePlane();
     bool SetupCapturePlane();
     bool PrepareCaptureBuffer();
-    void Transform(int src_dma_fd, const std::function<void(FrameBufferRef)> &on_capture);
+    void Copy(const NvBuffer &decoded, const std::function<void(FrameBufferRef)> &on_capture);
     bool Stop();
     static bool CapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, NvBuffer *buffer,
                                        NvBuffer *shared_buffer, void *arg);

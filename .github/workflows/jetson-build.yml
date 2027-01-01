@@ -32,6 +32,8 @@ jobs:
             apt-get update &&
             apt-get install -y --no-install-recommends \
               nvidia-l4t-jetson-multimedia-api \
+              cuda-nvcc-12-6 \
+              cuda-cudart-dev-12-6 \
               wget \
               unzip \
               cmake \

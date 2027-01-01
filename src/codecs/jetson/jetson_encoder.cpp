@@ -284,6 +284,7 @@ void JetsonEncoder::EmplaceBuffer(FrameBufferRef frame_buffer,
         ConvertI420ToYUV420M(nv_buffer, frame_buffer->ToI420());
     }
 
+    std::lock_guard<std::mutex> lock(tasks_mutex_);
     if (encoder_->output_plane.qBuffer(v4l2_output_buf, nullptr) < 0) {
         ERROR_PRINT("Failed to qBuffer at encoder output_plane");
         return;
@@ -317,7 +318,11 @@ bool JetsonEncoder::EncoderCapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, 
         return false;
     }
 
-    auto item = thiz->capturing_tasks_.pop();
+    std::optional<std::function<void(FrameBufferRef)>> item;
+    {
+        std::lock_guard<std::mutex> tasks_lock(thiz->tasks_mutex_);
+        item = thiz->capturing_tasks_.pop();
+    }
     if (item) {
         const auto &plane = buffer->planes[0];
         auto task = item.value();

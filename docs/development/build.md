@@ -41,6 +41,7 @@ Then install the other packages:
 
 ```bash
 sudo apt install cmake build-essential nvidia-l4t-jetson-multimedia-api \
+    cuda-nvcc-12-6 cuda-cudart-dev-12-6 \
     libboost-program-options-dev libyaml-cpp-dev libmosquitto-dev mosquitto-dev \
     libavformat-dev libavcodec-dev libavutil-dev \
     libpulse-dev libasound2-dev libjpeg-dev

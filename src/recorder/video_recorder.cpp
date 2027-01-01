@@ -1,12 +1,20 @@
 #include "recorder/video_recorder.h"
 
+#include <thread>
+
 #include "codecs/encoder_factory.h"
 #include "common/latency_tracer.h"
 #include "common/logging.h"
 
+using namespace std::chrono_literals;
+
 namespace {
 
 constexpr size_t kFrameQueueDepth = 2;
+// Copies on a Jetson. The encoder holds most of them.
+constexpr int kBufferCount = 6;
+// Live video uses the same hardware encoder, and goes first.
+constexpr auto kEncodeDelay = 6ms;
 // Bits per pixel of the VBR target bitrate.
 constexpr double kH264BitsPerPixel = 0.1;
 constexpr double kAv1BitsPerPixel = 0.06;
@@ -47,16 +55,32 @@ void VideoRecorder::InitializeEncoderCtx(AVCodecContext *&encoder) {
 }
 
 void VideoRecorder::OnBuffer(FrameBufferRef frame_buffer) {
-    if (frame_buffer_queue.full()) {
-        if (latency::Enabled()) {
-            latency::Count(latency::Counter::kRecorderQueueFull);
-        }
-        return;
+    const auto copy = frame_buffer_queue.full() ? nullptr : Copy(frame_buffer);
+    if (copy) {
+        frame_buffer_queue.push(
+            {copy, std::chrono::steady_clock::now() + (use_hw_ ? kEncodeDelay : 0ms)});
+    } else if (latency::Enabled()) {
+        latency::Count(latency::Counter::kRecorderQueueFull);
     }
+}
 
-    // A frame in CPU memory is copied, because the driver takes it back when this callback
-    // returns. One without lives in NVMM and is passed on by reference.
-    frame_buffer_queue.push(frame_buffer->Data() ? frame_buffer->Clone() : frame_buffer);
+// The camera needs its buffer back at once, also when the disk is slow. Null if no buffer is free.
+FrameBufferRef VideoRecorder::Copy(const FrameBufferRef &frame) {
+#if defined(JETSON_PLATFORM)
+    if (frame->GetDmaFd() > 0) {
+        if (!free_buffers_) {
+            stream_ = std::make_unique<CudaStream>();
+            free_buffers_ = CreateNvBuffers(kBufferCount, width, height);
+        }
+        auto copy = free_buffers_->borrow();
+        const auto &picture = static_cast<NvDmaBuffer *>(frame->token())->picture();
+        if (!copy || !copy->CopyFrom(picture, *stream_)) {
+            return nullptr;
+        }
+        return copy->ToFrame(frame->timestamp());
+    }
+#endif
+    return frame->Clone();
 }
 
 void VideoRecorder::OnStart() {
@@ -139,7 +163,7 @@ bool VideoRecorder::ConsumeBuffer() {
         return false;
     }
 
-    auto frame_buffer = item.value();
+    std::this_thread::sleep_until(item->encode_at);
 
     std::lock_guard<std::mutex> lock(encoder_mtx_);
 
@@ -147,7 +171,7 @@ bool VideoRecorder::ConsumeBuffer() {
         return false;
     }
 
-    Encode(frame_buffer);
+    Encode(item->frame);
 
     return true;
 }

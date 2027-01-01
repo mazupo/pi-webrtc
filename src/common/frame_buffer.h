@@ -51,6 +51,7 @@ class FrameBuffer : public webrtc::VideoFrameBuffer {
     int GetDmaFd() const { return info_.dma_fd; }
     // Held as long as the frame, for an owner that waits until its frames are gone.
     void SetToken(std::shared_ptr<void> token) { token_ = std::move(token); }
+    void *token() const { return token_.get(); }
     // Has its own memory.
     webrtc::scoped_refptr<FrameBuffer> Clone() const;
 

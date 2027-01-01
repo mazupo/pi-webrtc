@@ -7,6 +7,7 @@
                 "${workspaceFolder}/src",
                 "/usr/include",
                 "/usr/local/include",
+                "/usr/local/cuda/include",
                 "/usr/include/libcamera",
                 "/usr/local/include/webrtc",
                 "/usr/local/include/webrtc/third_party/abseil-cpp",
@@ -19,6 +20,8 @@
                 "/usr/src/jetson_multimedia_api/argus/samples/utils"
             ],
             "defines": [
+                "WEBRTC_POSIX",
+                "WEBRTC_LINUX",
                 "JETSON_PLATFORM",
                 "USE_JETSON_HW_ENCODER"
             ],

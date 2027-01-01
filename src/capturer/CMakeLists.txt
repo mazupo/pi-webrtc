@@ -22,7 +22,6 @@ if(USE_LIBARGUS_CAPTURE)
     find_library(NVARGUS_LIBRARY nvargus HINTS ${TEGRA_LIB_DIR})
     find_library(NVARGUS_SOCKETCLIENT_LIBRARY nvargus_socketclient HINTS ${TEGRA_LIB_DIR})
     find_library(NVBUF_SURFACE_LIBRARY nvbufsurface HINTS ${TEGRA_LIB_DIR})
-    find_library(NVBUF_SURFACE_TRANSFORM_LIBRARY nvbufsurftransform HINTS ${TEGRA_LIB_DIR})
     find_library(NVV4L2_LIBRARY nvv4l2 HINTS ${TEGRA_LIB_DIR})
     find_library(EGL_LIBRARY EGL)
 
@@ -30,7 +29,6 @@ if(USE_LIBARGUS_CAPTURE)
         ${NVARGUS_LIBRARY}
         ${NVARGUS_SOCKETCLIENT_LIBRARY}
         ${NVBUF_SURFACE_LIBRARY}
-        ${NVBUF_SURFACE_TRANSFORM_LIBRARY}
         ${NVV4L2_LIBRARY}
         ${EGL_LIBRARY}
     )

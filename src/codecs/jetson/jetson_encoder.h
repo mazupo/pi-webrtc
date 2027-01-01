@@ -37,6 +37,7 @@ class JetsonEncoder : public FrameProcessor {
     std::atomic<bool> abort_;
     const char *name_;
     EncoderConfig config_;
+    std::mutex tasks_mutex_; // so no frame comes out before its task is in
     ThreadSafeQueue<std::function<void(FrameBufferRef)>> capturing_tasks_;
 
     bool CreateVideoEncoder();

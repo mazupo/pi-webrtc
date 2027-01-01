@@ -12,7 +12,8 @@ namespace {
 
 const int INPUT_BUFFER_NUM = 2;
 const int EXTRA_CAPTURE_BUFFER_NUM = 1;
-const int FRAME_BUFFER_NUM = 4;
+// Up to 6 are in use after a delay on the network.
+const int FRAME_BUFFER_NUM = 8;
 const uint32_t MIN_INPUT_SIZE = 2 * 1024 * 1024;
 // A dropped compressed frame corrupts the picture until the next keyframe, so wait instead.
 const int INPUT_WAIT_MS = 200;
@@ -42,15 +43,10 @@ JetsonDecoder::JetsonDecoder(DecoderConfig config, std::string name)
       capture_link_(nullptr),
       name_(std::move(name)),
       config_(config),
-      frame_size_(config.width * config.height * 3 / 2),
       abort_(true),
       capture_ready_(false),
       waiting_for_size_(false),
-      warned_slow_start_(false),
-      src_rect_({}),
-      dst_rect_({}),
-      transform_params_({}),
-      free_buffers_(FRAME_BUFFER_NUM) {}
+      warned_slow_start_(false) {}
 
 JetsonDecoder::~JetsonDecoder() {
     abort_ = true;
@@ -62,20 +58,13 @@ JetsonDecoder::~JetsonDecoder() {
         std::lock_guard<std::mutex> lock(capture_link_->mutex);
         capture_link_->decoder = nullptr;
     } else if (decoder_) {
+        decoded_.clear();
         if (capture_link_) {
             decoder_->capture_plane.deinitPlane();
         }
         decoder_->output_plane.deinitPlane();
         delete decoder_;
         delete capture_link_;
-    }
-
-    while (auto item = free_buffers_.pop()) {
-        NvBufSurface *surface = nullptr;
-        if (NvBufSurfaceFromFd(item.value(), (void **)(&surface)) != 0 ||
-            NvBufSurfaceDestroy(surface) != 0) {
-            ERROR_PRINT("Failed to destroy NvBuffer");
-        }
     }
 
     DEBUG_PRINT("~JetsonDecoder");
@@ -105,7 +94,8 @@ bool JetsonDecoder::CreateVideoDecoder() {
     if (decoder_->subscribeEvent(V4L2_EVENT_RESOLUTION_CHANGE, 0, 0) < 0)
         ORIGINATE_ERROR("Could not subscribe resolution change event");
 
-    uint32_t input_size = std::max(frame_size_, MIN_INPUT_SIZE);
+    const uint32_t frame_size = config_.width * config_.height * 3 / 2;
+    uint32_t input_size = std::max(frame_size, MIN_INPUT_SIZE);
     // NVDEC names H265 with its own fourcc.
     uint32_t input_fmt =
         config_.src_pix_fmt == V4L2_PIX_FMT_HEVC ? V4L2_PIX_FMT_H265 : config_.src_pix_fmt;
@@ -125,35 +115,8 @@ bool JetsonDecoder::CreateVideoDecoder() {
 }
 
 bool JetsonDecoder::AllocateFrameBuffers() {
-    src_rect_.width = config_.width;
-    src_rect_.height = config_.height;
-    dst_rect_.width = config_.width;
-    dst_rect_.height = config_.height;
-    transform_params_.transform_flip = NvBufSurfTransform_None;
-    transform_params_.transform_filter = NvBufSurfTransformInter_Nearest;
-    transform_params_.src_rect = &src_rect_;
-    transform_params_.dst_rect = &dst_rect_;
-
-    for (int i = 0; i < FRAME_BUFFER_NUM; ++i) {
-        NvBufSurfaceAllocateParams params{};
-        params.params.width = config_.width;
-        params.params.height = config_.height;
-        params.params.layout = NVBUF_LAYOUT_BLOCK_LINEAR;
-        params.params.colorFormat = NVBUF_COLOR_FORMAT_NV12;
-        params.params.memType = NVBUF_MEM_SURFACE_ARRAY;
-        params.memtag = NvBufSurfaceTag_VIDEO_DEC;
-
-        NvBufSurface *surface = nullptr;
-        if (NvBufSurfaceAllocate(&surface, 1, &params) != 0) {
-            ERROR_PRINT("Failed to allocate NvBuffer");
-            return false;
-        }
-        surface->numFilled = 1;
-
-        free_buffers_.push(static_cast<int>(surface->surfaceList[0].bufferDesc));
-    }
-
-    return true;
+    free_buffers_ = CreateNvBuffers(FRAME_BUFFER_NUM, config_.width, config_.height);
+    return !free_buffers_->empty();
 }
 
 void JetsonDecoder::Start() {
@@ -215,9 +178,6 @@ bool JetsonDecoder::SetupCapturePlane() {
                                         format.fmt.pix_mp.height) < 0)
         ORIGINATE_ERROR("Could not set capture plane format");
 
-    src_rect_.width = crop.c.width;
-    src_rect_.height = crop.c.height;
-
     int min_buffers = 0;
     if (decoder_->getMinimumCapturePlaneBuffers(min_buffers) < 0)
         ORIGINATE_ERROR("Could not get the minimum capture plane buffers");
@@ -226,6 +186,13 @@ bool JetsonDecoder::SetupCapturePlane() {
 
     if (decoder_->capture_plane.setupPlane(V4L2_MEMORY_MMAP, num_buffers, false, false) < 0)
         ORIGINATE_ERROR("Could not setup capture plane");
+    for (uint32_t i = 0; i < decoder_->capture_plane.getNumBuffers(); i++) {
+        NvBufSurface *surface = nullptr;
+        const int fd = decoder_->capture_plane.getNthBuffer(i)->planes[0].fd;
+        if (NvBufSurfaceFromFd(fd, reinterpret_cast<void **>(&surface)) != 0)
+            ORIGINATE_ERROR("Could not find a decoded picture");
+        decoded_.push_back(CudaPicture::Map(surface, crop.c.width, crop.c.height));
+    }
 
     if (decoder_->capture_plane.setStreamStatus(true) < 0)
         ORIGINATE_ERROR("Failed to stream on capture plane");
@@ -318,41 +285,30 @@ void JetsonDecoder::EmplaceBuffer(FrameBufferRef frame_buffer,
     capturing_tasks_.push(on_capture);
 }
 
-void JetsonDecoder::Transform(int src_dma_fd,
-                              const std::function<void(FrameBufferRef)> &on_capture) {
+void JetsonDecoder::Copy(const NvBuffer &decoded,
+                         const std::function<void(FrameBufferRef)> &on_capture) {
     const bool traced = latency::Enabled();
 
-    auto item = free_buffers_.pop();
-    if (!item) {
+    auto buffer = free_buffers_->borrow();
+    if (!buffer) {
         if (traced) {
             latency::Count(latency::Counter::kDecoderNoBuffer);
         }
         return;
     }
-    int dst_dma_fd = item.value();
 
-    const int64_t transform_start_us = traced ? latency::NowUs() : 0;
-    NvBufSurface *src_surface = nullptr;
-    NvBufSurface *dst_surface = nullptr;
-    int ret = -1;
-    if (NvBufSurfaceFromFd(src_dma_fd, (void **)(&src_surface)) == 0 &&
-        NvBufSurfaceFromFd(dst_dma_fd, (void **)(&dst_surface)) == 0) {
-        ret = NvBufSurfTransform(src_surface, dst_surface, &transform_params_);
-    }
+    const int64_t copy_start_us = traced ? latency::NowUs() : 0;
+    const auto &picture = decoded_[decoded.index];
+    const bool copied =
+        picture ? buffer->CopyFrom(*picture, stream_) : buffer->ConvertFrom(decoded.planes[0].fd);
     if (traced) {
-        latency::RecordSince(latency::Stage::kNvTransform, transform_start_us);
+        latency::RecordSince(latency::Stage::kNvTransform, copy_start_us);
     }
-    if (ret < 0) {
-        ERROR_PRINT("NvBufSurfTransform failed to transform from fd(%d) to fd(%d)", src_dma_fd,
-                    dst_dma_fd);
-        free_buffers_.push(dst_dma_fd);
+    if (!copied) {
+        ERROR_PRINT("Failed to copy a decoded frame");
         return;
     }
-
-    on_capture(FrameBuffer::Create(
-        config_.width, config_.height,
-        {.size = frame_size_, .dma_fd = dst_dma_fd, .format = V4L2_PIX_FMT_NV12}));
-    free_buffers_.push(dst_dma_fd);
+    on_capture(buffer->ToFrame({}));
 }
 
 bool JetsonDecoder::CapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, NvBuffer *buffer,
@@ -377,7 +333,7 @@ bool JetsonDecoder::CapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, NvBuffe
 
     auto item = thiz->capturing_tasks_.pop();
     if (item && !thiz->abort_) {
-        thiz->Transform(buffer->planes[0].fd, item.value());
+        thiz->Copy(*buffer, item.value());
     }
 
     // Fails after stream off when stopping.

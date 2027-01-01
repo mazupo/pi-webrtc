@@ -15,9 +15,9 @@ set(BUILD_TEST "" CACHE STRING "test")
 # Global Compiler and Linker Options
 add_compile_options(-pipe)
 
-# Clang-specific options
+# Clang-specific options (C/C++ only, not CUDA)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    add_compile_options(-rtlib=compiler-rt)
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-rtlib=compiler-rt>)
     add_link_options(-fuse-ld=lld -rtlib=compiler-rt)
 endif()
 
@@ -36,7 +36,7 @@ if(NOT BUILD_TYPE_LOWER OR BUILD_TYPE_LOWER STREQUAL "debug")
     add_compile_options(-g)
     add_compile_definitions(DEBUG_MODE)
 else()
-    add_compile_options(-O2)
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-O2>)
 endif()
 
 # Detect Platform
@@ -58,6 +58,10 @@ if(${PLATFORM} STREQUAL "jetson")
         -DUSE_LIBARGUS_CAPTURE
         -DUSE_JETSON_HW_ENCODER
     )
+    find_program(CMAKE_CUDA_COMPILER nvcc HINTS /usr/local/cuda/bin REQUIRED)
+    set(CMAKE_CUDA_ARCHITECTURES 87) # Orin
+    enable_language(CUDA)
+    find_package(CUDAToolkit REQUIRED)
 elseif(${PLATFORM} STREQUAL "raspberrypi")
     set(RPI_PLATFORM ON)
     set(USE_LIBCAMERA_CAPTURE ON)

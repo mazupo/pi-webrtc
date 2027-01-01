@@ -1,12 +1,16 @@
 #ifndef COMMON_THREAD_SAFE_QUEUE_H_
 #define COMMON_THREAD_SAFE_QUEUE_H_
 
+#include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <utility>
 
-template <typename T> class ThreadSafeQueue {
+template <typename T>
+class ThreadSafeQueue : public std::enable_shared_from_this<ThreadSafeQueue<T>> {
   public:
     explicit ThreadSafeQueue(size_t max_size = 8)
         : max_size_(max_size) {}
@@ -53,6 +57,17 @@ template <typename T> class ThreadSafeQueue {
         T t = std::move(queue_.front());
         queue_.pop();
         return t;
+    }
+
+    // Takes an item that goes back into the queue when nobody holds it. Null if there is none.
+    auto borrow() {
+        auto give_back = [queue = this->shared_from_this()](typename T::pointer item) mutable {
+            // Also lets go of the queue, which the item may keep alive.
+            std::exchange(queue, nullptr)->push(T(item));
+        };
+        auto item = pop();
+        return item ? std::shared_ptr<typename T::element_type>(item->release(), give_back)
+                    : nullptr;
     }
 
     std::optional<T> front() {
