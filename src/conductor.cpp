@@ -32,6 +32,10 @@
 #include "rtc/drop_recovery.h"
 #include "rtc/rtc_network_monitor.h"
 
+#if defined(USE_TENSORRT)
+#include "detector/jetson_detector.h"
+#endif
+
 namespace {
 
 std::shared_ptr<VideoCapturer> CreateCapturer(const CameraConfig &args) {
@@ -130,10 +134,11 @@ void Conductor::InitializeTracks() {
 
     for (const auto &camera_args : args.cameras) {
         CameraInstance camera{camera_args, CreateCapturer(camera_args)};
+        InitializeDetection(camera);
         if (camera_args.enable_webrtc) {
             auto source =
                 ScaleTrackSource::Create(camera.capturer, camera_args.video.live_stream_idx,
-                                         args.encoder.no_adaptive, args.hw_accel);
+                                         args.encoder.no_adaptive, args.hw_accel, camera.detection);
             const std::string label =
                 camera_args.alias.empty() ? "video_track" : "video_track_" + camera_args.alias;
             camera.video_track = peer_connection_factory_->CreateVideoTrack(source, label);
@@ -321,6 +326,7 @@ void Conductor::InitializeDataChannels(webrtc::scoped_refptr<RtcPeer> peer) {
 
 void Conductor::InitializeRequestHandler() {
     std::vector<std::string> record_paths, ondemand_paths;
+    std::vector<std::shared_ptr<ObjectDetection>> detections;
     for (const auto &camera : camera_instances_) {
         if (camera.args.enable_record && !camera.args.recorder.path.empty()) {
             record_paths.push_back(camera.args.recorder.path);
@@ -328,10 +334,38 @@ void Conductor::InitializeRequestHandler() {
         if (camera.args.enable_record && !camera.args.record_ondemand_path.empty()) {
             ondemand_paths.push_back(camera.args.record_ondemand_path);
         }
+        if (camera.detection) {
+            detections.push_back(camera.detection);
+        }
     }
     const auto &first = camera_instances_.front();
     request_handler_ = RequestHandler::Create(first.capturer, first.args.video.live_stream_idx,
-                                              record_paths, ondemand_paths);
+                                              detections, record_paths, ondemand_paths);
+}
+
+void Conductor::InitializeDetection(CameraInstance &camera) {
+    const auto &camera_args = camera.args;
+    if (!camera_args.enable_detect || camera_args.detector_config_path.empty()) {
+        return;
+    }
+
+#if defined(USE_TENSORRT)
+    const auto config = DetectorConfig::Load(camera_args.detector_config_path);
+    auto detector = config ? JetsonDetector::Create(*config) : nullptr;
+    if (!detector) {
+        return;
+    }
+
+    camera.capturer->UseDmaBuffers();
+    camera.detection = std::make_shared<ObjectDetection>(camera.capturer, std::move(detector),
+                                                         camera_args.tracker_config_path,
+                                                         config->running, config->overlay);
+    INFO_PRINT("Detecting objects on the %s stream of %s",
+               camera.capturer->has_sub_stream() ? "sub" : "main",
+               camera_args.alias.empty() ? "the camera" : camera_args.alias.c_str());
+#else
+    ERROR_PRINT("This build has no object detection.");
+#endif
 }
 
 void Conductor::InitializePeerConnectionFactory() {

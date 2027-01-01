@@ -6,8 +6,6 @@
 #include "common/latency_tracer.h"
 #include "common/logging.h"
 
-// The encoder, the model and the latest picture may hold some.
-constexpr int kBufferCount = 6;
 constexpr size_t kMaxQueuedFrames = 2;
 
 std::unique_ptr<JetsonScaler> JetsonScaler::Create(ScalerConfig config) {
@@ -36,7 +34,7 @@ JetsonScaler::~JetsonScaler() {
 }
 
 bool JetsonScaler::Initialize() {
-    free_buffers_ = CreateNvBuffers(kBufferCount, config_.dst_width, config_.dst_height);
+    free_buffers_ = CreateNvBuffers(config_.num_buffers, config_.dst_width, config_.dst_height);
     return !free_buffers_->empty();
 }
 

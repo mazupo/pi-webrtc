@@ -15,6 +15,7 @@ permissions:
 env:
   LIBWEBRTC_VERSION: "7727"
   L4T_RELEASE: "r36.5"
+  DEEPSTREAM_VERSION: "7.1"
 
 jobs:
   prepare-env:
@@ -41,6 +42,7 @@ jobs:
       - name: Install dependencies
         if: steps.saved.outputs.cache-hit != 'true'
         # The flag file skips nvidia-l4t-core's preinst check for a Jetson device tree.
+        # TensorRT and DeepStream are opened at run time, so the build needs only their headers.
         run: |
           docker run --name jetson-container -e DEBIAN_FRONTEND=noninteractive -v ${{ github.workspace }}:/app ubuntu:22.04 /usr/bin/bash -c "
             apt-get update &&
@@ -57,6 +59,7 @@ jobs:
               nvidia-l4t-jetson-multimedia-api \
               cuda-nvcc-12-6 \
               cuda-cudart-dev-12-6 \
+              libnvinfer-headers-dev \
               wget \
               unzip \
               cmake \
@@ -70,6 +73,7 @@ jobs:
               libavformat-dev \
               libavcodec-dev \
               libavutil-dev \
+              libswscale-dev \
               libpulse-dev \
               libasound2-dev \
               libjpeg-dev \
@@ -82,6 +86,9 @@ jobs:
             cp protoc-33.0/bin/protoc /usr/local/bin/protoc &&
             cp -r protoc-33.0/include/* /usr/local/include/ &&
             rm -rf protoc-33.0 protoc-33.0-linux-aarch_64.zip &&
+            curl -fsSL 'https://api.ngc.nvidia.com/v2/resources/org/nvidia/deepstream/${{ env.DEEPSTREAM_VERSION }}/files?redirect=true&path=deepstream-${{ env.DEEPSTREAM_VERSION }}_${{ env.DEEPSTREAM_VERSION }}.0-1_arm64.deb' -o deepstream.deb &&
+            dpkg-deb --fsys-tarfile deepstream.deb | tar -x -C / --wildcards './opt/nvidia/deepstream/deepstream-${{ env.DEEPSTREAM_VERSION }}/sources/includes/*' &&
+            rm deepstream.deb &&
             cd /app &&
             wget -q https://github.com/mazupo/libwebrtc-builder/releases/download/${{ env.LIBWEBRTC_VERSION }}/libwebrtc-arm64.tar.gz &&
             tar -xzf libwebrtc-arm64.tar.gz &&
@@ -148,7 +155,9 @@ jobs:
             cd /app &&
             mkdir -p build &&
             cd build &&
-            cmake .. -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DBUILD_TESTS=${{ inputs.test && 'ON' || 'OFF' }} &&
+            cmake .. -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DBUILD_TESTS=${{ inputs.test && 'ON' || 'OFF' }} > cmake.log &&
+            cat cmake.log &&
+            grep -q 'Object detection: ON, tracking: ON' cmake.log &&
             make -j$(nproc)
           "
 

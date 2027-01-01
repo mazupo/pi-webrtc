@@ -9,6 +9,7 @@
 #include "common/logging.h"
 #include "recorder/media_files.h"
 #include "recorder/recorder_manager.h"
+#include "tracker/object_detection.h"
 
 namespace {
 
@@ -30,19 +31,22 @@ std::string MimeType(const std::string &path) {
 
 } // namespace
 
-std::unique_ptr<RequestHandler> RequestHandler::Create(std::shared_ptr<VideoCapturer> camera,
-                                                       int stream_idx,
-                                                       std::vector<std::string> record_paths,
-                                                       std::vector<std::string> ondemand_paths) {
-    return std::make_unique<RequestHandler>(std::move(camera), stream_idx, std::move(record_paths),
-                                            std::move(ondemand_paths));
+std::unique_ptr<RequestHandler>
+RequestHandler::Create(std::shared_ptr<VideoCapturer> camera, int stream_idx,
+                       std::vector<std::shared_ptr<ObjectDetection>> detections,
+                       std::vector<std::string> record_paths,
+                       std::vector<std::string> ondemand_paths) {
+    return std::make_unique<RequestHandler>(std::move(camera), stream_idx, std::move(detections),
+                                            std::move(record_paths), std::move(ondemand_paths));
 }
 
 RequestHandler::RequestHandler(std::shared_ptr<VideoCapturer> camera, int stream_idx,
+                               std::vector<std::shared_ptr<ObjectDetection>> detections,
                                std::vector<std::string> record_paths,
                                std::vector<std::string> ondemand_paths)
     : camera_(std::move(camera)),
       stream_idx_(stream_idx),
+      detections_(std::move(detections)),
       record_paths_(std::move(record_paths)),
       ondemand_paths_(std::move(ondemand_paths)),
       thread_(webrtc::Thread::Create()) {
@@ -94,6 +98,8 @@ void RequestHandler::HandleRequest(const protocol::Request &request, const Answe
             return StartRecording(answer);
         case protocol::Request::kStopRecording:
             return StopRecording(answer);
+        case protocol::Request::kToggleTracking:
+            return ToggleTracking(request.toggle_tracking(), answer);
         default:
             ERROR_PRINT("Unknown request payload case %d",
                         static_cast<int>(request.payload_case()));
@@ -263,5 +269,24 @@ void RequestHandler::StopRecording(const Answer &answer) {
     auto *recording = resp.mutable_recording();
     recording->set_is_recording(false);
     recording->set_filepath(filepath);
+    answer.Send(resp);
+}
+
+void RequestHandler::ToggleTracking(const protocol::ToggleTrackingRequest &request,
+                                    const Answer &answer) {
+    if (detections_.empty()) {
+        ERROR_PRINT("Annotated frame source is not set. Detector not configured.");
+        answer.Fail("no tracking");
+        return;
+    }
+
+    bool enable = request.enable();
+    for (const auto &detection : detections_) {
+        detection->SetOverlay(enable);
+    }
+    DEBUG_PRINT("Object tracking overlay %s.", enable ? "enabled" : "disabled");
+
+    protocol::Response resp;
+    resp.mutable_toggle_tracking()->set_enabled(enable);
     answer.Send(resp);
 }

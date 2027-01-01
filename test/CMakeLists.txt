@@ -29,6 +29,13 @@ add_device_test(test_unix_socket_server ipc)
 add_device_test(test_v4l2_capturer capturer)
 add_device_test(test_whep signaling)
 
+if(USE_TENSORRT)
+    add_unit_test(test_box_pixels overlay)
+    add_unit_test(test_object_detection tracker)
+    add_unit_test(test_output_reader detector)
+    add_device_test(test_detector detector avformat avcodec avutil swscale)
+endif()
+
 if(JETSON_PLATFORM)
     add_device_test(test_jetson_decoder capturer jetson_codecs)
     add_device_test(test_jetson_decoder_stop capturer jetson_codecs)

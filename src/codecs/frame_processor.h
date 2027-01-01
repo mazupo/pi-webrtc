@@ -34,6 +34,7 @@ struct ScalerConfig {
     bool is_dma_src = false;
     bool is_dma_dst = false;
     int src_plane_height = 0; // rows per source plane when the producer pads the height
+    int num_buffers = 6;      // that others hold at once, on Jetson
 };
 
 struct DecoderConfig {

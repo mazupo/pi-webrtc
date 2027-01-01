@@ -300,6 +300,9 @@ static std::vector<CameraConfig> ParseCameras(const YAML::Node &list, const AppC
         set("alias", camera.alias);
         set("webrtc", camera.enable_webrtc);
         set("record", camera.enable_record);
+        set("detect", camera.enable_detect);
+        set("detector-config", camera.detector_config_path);
+        set("tracker-config", camera.tracker_config_path);
         set("camera", camera.camera);
         set("v4l2-format", camera.v4l2_format);
         set("fps", camera.video.fps);
@@ -521,6 +524,10 @@ void Parser::ParseArgs(int argc, char *argv[], AppConfig &args) {
             "The SFU server's API URL, e.g. https://api.mazupo.com/sfu.")
         ("sfu-key", bpo::value<std::string>(&args.sfu.api_key)->default_value(args.sfu.api_key),
             "The server's device public key.")
+        ("detector-config", bpo::value<std::string>(&args.detector_config_path)->default_value(args.detector_config_path),
+            "Path to a YAML file with the model that detects objects, its class names and its settings.")
+        ("tracker-config", bpo::value<std::string>(&args.tracker_config_path)->default_value(args.tracker_config_path),
+            "Path to NvMOT YAML config file for tracker (e.g. config/tracker_NvDCF.yml or config/tracker_NvDeepSORT.yml).")
         ("config", bpo::value<std::string>()->default_value(""),
             "Path to a YAML configuration file. All CLI options can be specified as YAML keys. "
             "Command-line arguments take priority over values in the config file.");

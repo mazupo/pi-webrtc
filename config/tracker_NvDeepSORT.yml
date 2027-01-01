@@ -1,0 +1,42 @@
+# For a ResNet-18 ReID model: input 3x256x128, 512 values. Other settings keep the DeepStream defaults.
+
+TargetManagement:
+  maxTargetsPerStream: 30     # objects tracked at the same time
+  enableBboxUnClipping: 1
+  minIouDiff4NewTarget: 0.9
+  probationAge: 3             # frames before a new object counts
+  maxShadowTrackingAge: 30    # frames to remember an object that is out of sight
+  earlyTerminationAge: 1
+
+DataAssociator:
+  associationMatcherType: 1   # cascaded
+  thresholdMahalanobis: 12.19
+  minMatchingScore4Overall: 0.2
+  minMatchingScore4SizeSimilarity: 0.3
+  minMatchingScore4Iou: 0.2
+  minMatchingScore4ReidSimilarity: 0.7
+  matchingScoreWeight4SizeSimilarity: 0.7
+  matchingScoreWeight4Iou: 0.5
+  matchingScoreWeight4ReidSimilarity: 0.3
+  tentativeDetectorConfidence: 0.2
+  minMatchingScore4TentativeIou: 0.3
+
+StateEstimator:
+  stateEstimatorType: 2       # regular Kalman filter
+  noiseWeightVar4Loc: 0.05
+  noiseWeightVar4Vel: 0.004
+  useAspectRatio: 1
+
+ReID:
+  reidType: 1                 # DeepSORT
+  onnxFile: "/path/to/reid.onnx"
+  modelEngineFile: "/path/to/reid.engine" # made from the ONNX file if it does not exist
+  networkMode: 1              # FP16
+  batchSize: 16
+  workspaceSize: 1000
+  reidFeatureSize: 512
+  inferDims: [3, 256, 128]
+  inputOrder: 0               # NCHW
+  offsets: [123.675, 116.28, 103.53]
+  netScaleFactor: 0.01735207
+  addFeatureNormalization: 1

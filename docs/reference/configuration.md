@@ -179,6 +179,22 @@ while someone watches one of them. See [SFU](../signaling/sfu.md) for a worked e
 | `--sfu-url` | | The server's API URL, e.g. `https://api.mazupo.com/sfu`. Before each connection, the device gets an access token from `POST <sfu-url>/token`. **Required** with `--use-sfu`. |
 | `--sfu-key` | | The device's key from Mazupo Cloud. **Required** with `--sfu-url`. |
 
+## Object Detection and Tracking
+
+On NVIDIA Jetson only.
+
+Detection reads the [sub-stream](#sub-stream), or the main stream if there is none. Give the sub-stream
+the same shape as the main stream, such as `640x360` for `1280x720`. In another shape, the model sees
+stretched objects.
+
+With [several cameras](../deployment/multi-camera.md), every camera is detected. Set `detect: false` on
+a camera to leave it out.
+
+| Option | Default | Description |
+|---|---|---|
+| `--detector-config` | | YAML file of your model. Empty = off. |
+| `--tracker-config` | | YAML file of the tracker, such as `config/tracker_NvDCF.yml`. Needs DeepStream 7.1. Empty = off. |
+
 ## Config File
 
 `--config` points at a YAML file. Every long-form option is accepted as a key, without the

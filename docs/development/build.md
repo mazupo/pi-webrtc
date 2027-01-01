@@ -115,6 +115,8 @@ Then follow [Getting Started](../getting-started/README.md) from the "Watch in y
 
 ## Tests
 
+On a Jetson, first install `libswscale-dev`.
+
 ```bash
 cmake -B build -DBUILD_TESTS=ON
 cmake --build build -j$(nproc)
