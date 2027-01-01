@@ -6,15 +6,15 @@
 #include <media/base/adapted_video_track_source.h>
 #include <rtc_base/timestamp_aligner.h>
 
-#include "capturer/frame_source.h"
+#include "capturer/video_capturer.h"
 #include "codecs/frame_processor.h"
 
 class ScaleTrackSource : public webrtc::AdaptedVideoTrackSource {
   public:
     // Scales with the hardware when hw_accel is set and the device has a scaler.
     static webrtc::scoped_refptr<ScaleTrackSource>
-    Create(std::shared_ptr<FrameSource> source, int stream_idx, bool no_adaptive, bool hw_accel);
-    ScaleTrackSource(std::shared_ptr<FrameSource> source, bool no_adaptive, bool use_hw);
+    Create(std::shared_ptr<VideoCapturer> source, int stream_idx, bool no_adaptive, bool hw_accel);
+    ScaleTrackSource(std::shared_ptr<VideoCapturer> source, bool no_adaptive, bool use_hw);
 
     SourceState state() const override;
     bool remote() const override;
@@ -22,7 +22,7 @@ class ScaleTrackSource : public webrtc::AdaptedVideoTrackSource {
     std::optional<bool> needs_denoising() const override;
 
   private:
-    std::shared_ptr<FrameSource> source_;
+    std::shared_ptr<VideoCapturer> source_;
     bool no_adaptive_;
     bool use_hw_;
     webrtc::TimestampAligner timestamp_aligner_;

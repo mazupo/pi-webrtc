@@ -11,7 +11,7 @@
 static const int kBufferAlignment = 64;
 
 webrtc::scoped_refptr<ScaleTrackSource>
-ScaleTrackSource::Create(std::shared_ptr<FrameSource> source, int stream_idx, bool no_adaptive,
+ScaleTrackSource::Create(std::shared_ptr<VideoCapturer> source, int stream_idx, bool no_adaptive,
                          bool hw_accel) {
     const bool use_hw = hw_accel && IsHwScalerAvailable();
     if (hw_accel && !use_hw) {
@@ -26,7 +26,7 @@ ScaleTrackSource::Create(std::shared_ptr<FrameSource> source, int stream_idx, bo
     return obj;
 }
 
-ScaleTrackSource::ScaleTrackSource(std::shared_ptr<FrameSource> source, bool no_adaptive,
+ScaleTrackSource::ScaleTrackSource(std::shared_ptr<VideoCapturer> source, bool no_adaptive,
                                    bool use_hw)
     : source_(std::move(source)),
       no_adaptive_(no_adaptive),

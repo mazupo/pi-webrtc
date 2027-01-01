@@ -63,11 +63,8 @@ std::shared_ptr<V4L2Capturer> V4L2Capturer::Create(VideoCaptureConfig config) {
 }
 
 V4L2Capturer::V4L2Capturer(VideoCaptureConfig config)
-    : VideoCapturer("/dev/video" + std::to_string(config.camera_id)),
+    : VideoCapturer(config, "/dev/video" + std::to_string(config.camera_id)),
       fd_(-1),
-      fps_(config.fps),
-      width_(config.width),
-      height_(config.height),
       rotation_(config.rotation),
       hw_accel_(config.hw_accel),
       has_first_keyframe_(false),
@@ -87,7 +84,7 @@ void V4L2Capturer::Open() {
     }
     format_ = requested_format_;
     if (IsCompressedFormat() && !decoder_) {
-        decoder_ = CreateVideoDecoder({width_, height_, format_, hw_accel_});
+        decoder_ = CreateVideoDecoder({width(), height(), format_, hw_accel_});
         if (!decoder_) {
             throw std::runtime_error("no decoder for " + v4l2_util::FourccToString(format_));
         }
@@ -114,8 +111,8 @@ void V4L2Capturer::Open() {
         WARN_PRINT("Unable to set the rotation angle");
     }
 
-    if (!v4l2_util::SetFormat(fd_, &capture_, width_, height_, format_)) {
-        ERROR_PRINT("Unable to set the resolution: %dx%d", width_, height_);
+    if (!v4l2_util::SetFormat(fd_, &capture_, width(), height(), format_)) {
+        ERROR_PRINT("Unable to set the resolution: %dx%d", width(), height());
     }
     if (decoder_ && format_ != requested_format_) {
         throw std::runtime_error("the camera does not send " +
@@ -141,7 +138,7 @@ void V4L2Capturer::Close() {
     if (fd_ < 0) {
         return;
     }
-    frames_.Clear();
+    ClearFrames();
     // At most kLastFrames, until nobody reads a raw frame.
     const std::weak_ptr<void> in_use = std::exchange(raw_frames_, nullptr);
     for (int i = 0; i < 50 && !in_use.expired(); i++) {
@@ -152,12 +149,6 @@ void V4L2Capturer::Close() {
     v4l2_util::CloseDevice(fd_);
     fd_ = -1;
 }
-
-int V4L2Capturer::fps() const { return fps_; }
-
-int V4L2Capturer::width(int stream_idx) const { return width_; }
-
-int V4L2Capturer::height(int stream_idx) const { return height_; }
 
 bool V4L2Capturer::IsCompressedFormat() const {
     return format_ == V4L2_PIX_FMT_MJPEG || format_ == V4L2_PIX_FMT_H264;
@@ -201,7 +192,7 @@ bool V4L2Capturer::Capture() {
             return true;
         }
     }
-    auto frame_buffer = V4L2FrameBuffer::Create(width_, height_, buffer);
+    auto frame_buffer = V4L2FrameBuffer::Create(width(), height(), buffer);
 
     if (latency::Enabled()) {
         latency::RecordCapture(latency::SensorUs(buffer.timestamp), latency::NowUs());
@@ -221,11 +212,11 @@ bool V4L2Capturer::Capture() {
             frame_buffer, [this, timestamp = buffer.timestamp](V4L2FrameBufferRef decoded_buffer) {
                 // hw decoder doesn't output timestamps.
                 decoded_buffer->SetTimestamp(timestamp);
-                frames_.Publish(decoded_buffer);
+                Publish(decoded_buffer);
             });
     } else {
         frame_buffer->SetToken(raw_frames_);
-        frames_.Publish(frame_buffer);
+        Publish(frame_buffer);
     }
 
     v4l2_util::QueueBuffer(fd_, &buf);
@@ -234,13 +225,4 @@ bool V4L2Capturer::Capture() {
 
 bool V4L2Capturer::SetControls(int key, double value) {
     return v4l2_util::SetExtCtrl(fd_, key, static_cast<int>(value));
-}
-
-webrtc::scoped_refptr<webrtc::I420BufferInterface> V4L2Capturer::GetI420Frame(int stream_idx) {
-    return frames_.GetI420Frame();
-}
-
-Subscription V4L2Capturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
-                                     int stream_idx) {
-    return frames_.Subscribe(std::move(callback));
 }

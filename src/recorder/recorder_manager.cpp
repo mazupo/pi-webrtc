@@ -83,7 +83,7 @@ constexpr auto kCheckInterval = std::chrono::seconds(5);
 const char *CONTAINER_FORMAT = "mp4";
 const char *PREVIEW_IMAGE_EXTENSION = ".jpg";
 
-std::unique_ptr<RecorderManager> RecorderManager::Create(std::shared_ptr<FrameSource> video_src,
+std::unique_ptr<RecorderManager> RecorderManager::Create(std::shared_ptr<VideoCapturer> video_src,
                                                          std::shared_ptr<AudioCapturer> audio_src,
                                                          RecorderConfig config, bool auto_start) {
     if (!media_files::CreateFolder(config.path)) {
@@ -425,7 +425,7 @@ bool RecorderManager::is_recording() const { return next_file_due_us_ != kNoFile
 
 void RecorderManager::MakePreviewImage(std::string path) {
     // Weak, so the camera can stop meanwhile.
-    std::weak_ptr<FrameSource> weak_src = video_src_;
+    std::weak_ptr<VideoCapturer> weak_src = video_src_;
     auto record_stream_idx = config.stream_idx;
     auto jpeg_quality = config.jpeg_quality;
     std::thread([weak_src, path, record_stream_idx, jpeg_quality]() {

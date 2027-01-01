@@ -61,22 +61,16 @@ std::shared_ptr<LibargusCapturer> LibargusCapturer::Create(VideoCaptureConfig co
 }
 
 LibargusCapturer::LibargusCapturer(VideoCaptureConfig config)
-    : VideoCapturer(config.camera),
-      num_streams_(config.num_streams),
-      config_(config),
-      fps_(config.fps) {
+    : VideoCapturer(config, config.camera, config.num_streams),
+      config_(config) {
     // Not in Open(), which runs on a thread of its own.
     if (const char *x11 = getenv("DISPLAY"); x11 && *x11) {
         INFO_PRINT("Ignoring DISPLAY=%s; capturing on the Tegra device display.", x11);
         unsetenv("DISPLAY");
     }
 
-    stream_handlers_.emplace_back(
-        std::make_unique<StreamHandler>(0, Argus::Size2D<uint32_t>(config_.width, config_.height)));
-
-    if (has_sub_stream()) {
-        stream_handlers_.emplace_back(std::make_unique<StreamHandler>(
-            1, Argus::Size2D<uint32_t>(config_.sub_width, config_.sub_height)));
+    for (int i = 0; i < num_streams_; i++) {
+        stream_handlers_.push_back(std::make_unique<StreamHandler>(*this, i));
     }
 }
 
@@ -115,6 +109,7 @@ void LibargusCapturer::Close() {
     for (auto &handler : stream_handlers_) {
         handler->StopCapture();
     }
+    ClearFrames();
     wait_.For(kLastFrames);
     for (auto &handler : stream_handlers_) {
         handler->ReleaseBuffers();
@@ -211,7 +206,7 @@ void LibargusCapturer::InitStreams() {
     isource_settings->setGainRange(Argus::Range<float>(1.0f, max_gain));
 }
 
-bool StreamHandler::PrepareBuffers(Argus::OutputStream *stream) {
+bool LibargusCapturer::StreamHandler::PrepareBuffers(Argus::OutputStream *stream) {
     i_buffer_stream_ = Argus::interface_cast<Argus::IBufferOutputStream>(stream);
     if (!i_buffer_stream_) {
         ERROR_PRINT("Failed to get IBufferOutputStream");
@@ -231,16 +226,14 @@ bool StreamHandler::PrepareBuffers(Argus::OutputStream *stream) {
         return false;
     }
 
-    frame_size_ = size_.width() * size_.height() * 3 / 2;
-
     for (int i = 0; i < kBufferCount; i++) {
         buffers_.push_back(std::make_unique<CaptureBuffer>());
         CaptureBuffer &buffer = *buffers_.back();
 
         // NV12 block-linear is what NVENC consumes, so nothing downstream has to convert.
         NvBufSurfaceAllocateParams params{};
-        params.params.width = size_.width();
-        params.params.height = size_.height();
+        params.params.width = width();
+        params.params.height = height();
         params.params.colorFormat = NVBUF_COLOR_FORMAT_NV12;
         params.params.layout = NVBUF_LAYOUT_BLOCK_LINEAR;
         params.params.memType = NVBUF_MEM_SURFACE_ARRAY;
@@ -287,14 +280,15 @@ bool StreamHandler::PrepareBuffers(Argus::OutputStream *stream) {
     return true;
 }
 
-V4L2FrameBufferRef StreamHandler::WrapBuffer(int dma_fd, timeval timestamp) const {
-    auto v4l2_buffer =
-        V4L2Buffer::FromCapturedPlane(nullptr, frame_size_, dma_fd, 0, V4L2_PIX_FMT_NV12);
+V4L2FrameBufferRef LibargusCapturer::StreamHandler::WrapBuffer(int dma_fd,
+                                                               timeval timestamp) const {
+    auto v4l2_buffer = V4L2Buffer::FromCapturedPlane(nullptr, width() * height() * 3 / 2, dma_fd, 0,
+                                                     V4L2_PIX_FMT_NV12);
     v4l2_buffer.timestamp = timestamp;
-    return V4L2FrameBuffer::Create(size_.width(), size_.height(), v4l2_buffer);
+    return V4L2FrameBuffer::Create(width(), height(), v4l2_buffer);
 }
 
-void StreamHandler::CaptureImage() {
+void LibargusCapturer::StreamHandler::CaptureImage() {
     Argus::Status status = Argus::STATUS_OK;
     Argus::Buffer *buffer = i_buffer_stream_->acquireBuffer(kAcquireBufferTimeoutNs, &status);
     if (status != Argus::STATUS_OK || !buffer) {
@@ -335,12 +329,12 @@ void StreamHandler::CaptureImage() {
         latency::RecordCapture(latency::SensorUs(timestamp), latency::NowUs());
     }
 
-    frames_.Publish(frame_buffer);
+    capturer_.Publish(frame_buffer, stream_idx_);
 
     i_buffer_stream_->releaseBuffer(buffer);
 }
 
-void StreamHandler::StartCapture() {
+void LibargusCapturer::StreamHandler::StartCapture() {
     failures_ = 0;
     INFO_PRINT("stream %d initialized: %dx%d (zero-copy, %d buffers)", stream_idx_, width(),
                height(), kBufferCount);
@@ -352,7 +346,7 @@ void StreamHandler::StartCapture() {
     worker_->Run();
 }
 
-void StreamHandler::ReleaseBuffers() {
+void LibargusCapturer::StreamHandler::ReleaseBuffers() {
     for (auto &buffer : buffers_) {
         buffer->argus_buffer.reset();
 
@@ -364,38 +358,18 @@ void StreamHandler::ReleaseBuffers() {
     buffers_.clear();
 }
 
-StreamHandler::~StreamHandler() {
+LibargusCapturer::StreamHandler::~StreamHandler() {
     StopCapture();
     ReleaseBuffers();
 }
 
-void StreamHandler::StopCapture() {
+void LibargusCapturer::StreamHandler::StopCapture() {
     if (i_buffer_stream_) {
         // Unblocks a worker parked in acquireBuffer().
         i_buffer_stream_->endOfStream();
     }
     worker_.reset();
-    frames_.Clear();
     i_buffer_stream_ = nullptr;
-}
-
-int LibargusCapturer::fps() const { return fps_; }
-
-StreamHandler &LibargusCapturer::StreamAt(int stream_idx) const {
-    return *stream_handlers_[stream_idx > 0 && stream_idx < num_streams_ ? stream_idx : 0];
-}
-
-int LibargusCapturer::width(int stream_idx) const { return StreamAt(stream_idx).width(); }
-
-int LibargusCapturer::height(int stream_idx) const { return StreamAt(stream_idx).height(); }
-
-webrtc::scoped_refptr<webrtc::I420BufferInterface> LibargusCapturer::GetI420Frame(int stream_idx) {
-    return StreamAt(stream_idx).GetI420Frame();
-}
-
-Subscription LibargusCapturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
-                                         int stream_idx) {
-    return StreamAt(stream_idx).Subscribe(std::move(callback));
 }
 
 Argus::SensorMode *LibargusCapturer::FindBestSensorMode(int req_width, int req_height,

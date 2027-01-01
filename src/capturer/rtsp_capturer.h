@@ -1,7 +1,6 @@
 #ifndef RTSP_CAPTURER_H_
 #define RTSP_CAPTURER_H_
 
-#include <atomic>
 #include <string>
 
 extern "C" {
@@ -9,10 +8,8 @@ extern "C" {
 }
 
 #include "capturer/capture_config.h"
-#include "capturer/frame_stream.h"
 #include "capturer/video_capturer.h"
 #include "codecs/frame_processor.h"
-#include "common/subject.h"
 #include "common/v4l2_frame_buffer.h"
 
 class RtspCapturer : public VideoCapturer {
@@ -22,27 +19,14 @@ class RtspCapturer : public VideoCapturer {
     RtspCapturer(VideoCaptureConfig config);
     ~RtspCapturer() override;
 
-    int fps() const override;
-    int width(int stream_idx = 0) const override;
-    int height(int stream_idx = 0) const override;
-
-    webrtc::scoped_refptr<webrtc::I420BufferInterface> GetI420Frame(int stream_idx = 0) override;
-    Subscription Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
-                           int stream_idx = 0) override;
-
   private:
     VideoCaptureConfig config_;
-    // 0 until the stream opens.
-    std::atomic<int> width_;
-    std::atomic<int> height_;
-    std::atomic<int> fps_;
     uint32_t format_;
     bool has_first_keyframe_;
     int stream_index_;
     AVFormatContext *fmt_ctx_;
     AVPacket *packet_;
     std::unique_ptr<FrameProcessor> decoder_;
-    FrameStream frames_;
 
     void Open() override;
     bool Capture() override;
