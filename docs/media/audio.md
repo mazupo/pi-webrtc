@@ -12,7 +12,7 @@ Audio is on when you do not pass `--no-audio`. pi-webrtc uses PulseAudio if it r
 
 With ALSA, the `default` device must be your microphone and speaker. To use ALSA even when PulseAudio runs, add `--force-alsa`.
 
-As a service, pi-webrtc can use PulseAudio only when PulseAudio runs as a system service. See [Run as a service](../deployment/run-as-service.md#1-run-pulseaudio-as-a-system-service).
+To use PulseAudio from a service, see [Run as a service](../deployment/run-as-service.md#audio).
 
 ## What works where
 
