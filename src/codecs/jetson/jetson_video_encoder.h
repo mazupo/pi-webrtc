@@ -10,7 +10,7 @@
 
 #include "codecs/jetson/jetson_encoder.h"
 #include "codecs/rtc_encoder_config.h"
-#include "common/v4l2_buffer.h"
+#include "common/frame_buffer.h"
 
 class JetsonVideoEncoder : public webrtc::VideoEncoder {
   public:
@@ -44,7 +44,7 @@ class JetsonVideoEncoder : public webrtc::VideoEncoder {
     bool adaptive_;
     std::vector<webrtc::VideoEncoder::ResolutionBitrateLimits> bitrate_limits_;
 
-    virtual void SendFrame(const webrtc::VideoFrame &frame, V4L2Buffer &encoded_buffer);
+    virtual void SendFrame(const webrtc::VideoFrame &frame, const FrameBuffer &encoded_buffer);
 
   private:
     static uint32_t GetV4L2CodecFormat(webrtc::VideoCodecType codec);

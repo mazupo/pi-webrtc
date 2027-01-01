@@ -15,8 +15,8 @@ class Openh264Encoder : public FrameProcessor {
     Openh264Encoder(EncoderConfig config);
     ~Openh264Encoder() override;
     // The encoded buffer is only valid until on_capture returns.
-    void EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                       std::function<void(V4L2FrameBufferRef)> on_capture) override;
+    void EmplaceBuffer(FrameBufferRef frame_buffer,
+                       std::function<void(FrameBufferRef)> on_capture) override;
     bool Encode(webrtc::scoped_refptr<webrtc::I420BufferInterface> frame_buffer,
                 SFrameBSInfo *info);
     void ForceIntraFrame();

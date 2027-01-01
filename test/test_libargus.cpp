@@ -16,7 +16,7 @@ int main() {
 
     auto start_time = std::chrono::steady_clock::now();
     auto record_start_time = start_time;
-    auto observer = capturer->Subscribe([&](V4L2FrameBufferRef frame_buffer) {
+    auto observer = capturer->Subscribe([&](FrameBufferRef frame_buffer) {
         if (is_finished) {
             return;
         }

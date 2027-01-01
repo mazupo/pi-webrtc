@@ -1,9 +1,9 @@
 #include "track/scale_track_source.h"
 
 #include "codecs/scaler_factory.h"
+#include "common/frame_buffer.h"
 #include "common/latency_tracer.h"
 #include "common/logging.h"
-#include "common/v4l2_frame_buffer.h"
 
 // WebRTC
 #include <api/video/i420_buffer.h>
@@ -19,7 +19,7 @@ ScaleTrackSource::Create(std::shared_ptr<VideoCapturer> source, int stream_idx, 
     }
     auto obj = webrtc::make_ref_counted<ScaleTrackSource>(source, no_adaptive, use_hw);
     obj->subscription_ = source->Subscribe(
-        [self = obj.get()](V4L2FrameBufferRef frame_buffer) {
+        [self = obj.get()](FrameBufferRef frame_buffer) {
             self->OnFrameCaptured(frame_buffer);
         },
         stream_idx);
@@ -32,7 +32,7 @@ ScaleTrackSource::ScaleTrackSource(std::shared_ptr<VideoCapturer> source, bool n
       no_adaptive_(no_adaptive),
       use_hw_(use_hw) {}
 
-void ScaleTrackSource::OnFrameCaptured(V4L2FrameBufferRef frame_buffer) {
+void ScaleTrackSource::OnFrameCaptured(FrameBufferRef frame_buffer) {
     const int width = frame_buffer->width();
     const int height = frame_buffer->height();
     const int64_t now_us = webrtc::TimeMicros();
@@ -94,10 +94,10 @@ void ScaleTrackSource::OnFrameCaptured(V4L2FrameBufferRef frame_buffer) {
         DEBUG_PRINT("New scaler is set: %dx%d -> %dx%d", width, height, out_width, out_height);
     }
     if (hw_scaler_) {
-        hw_scaler_->EmplaceBuffer(
-            frame_buffer, [this, timestamp_us, sensor_us](V4L2FrameBufferRef scaled_buffer) {
-                Send(scaled_buffer, timestamp_us, sensor_us);
-            });
+        hw_scaler_->EmplaceBuffer(frame_buffer,
+                                  [this, timestamp_us, sensor_us](FrameBufferRef scaled_buffer) {
+                                      Send(scaled_buffer, timestamp_us, sensor_us);
+                                  });
     }
 }
 

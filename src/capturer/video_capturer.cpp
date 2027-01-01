@@ -23,7 +23,7 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> VideoCapturer::GetI420Frame(i
     auto &stream = streams_[IndexOf(stream_idx)];
     std::lock_guard<std::mutex> convert_lock(stream.convert_mutex);
     // Publish() may replace the latest frame during the conversion.
-    V4L2FrameBufferRef frame;
+    FrameBufferRef frame;
     {
         std::lock_guard<std::mutex> lock(stream.mutex);
         frame = stream.latest;
@@ -31,8 +31,7 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> VideoCapturer::GetI420Frame(i
     return frame ? frame->ToI420() : nullptr;
 }
 
-Subscription VideoCapturer::Subscribe(Subject<V4L2FrameBufferRef>::Callback callback,
-                                      int stream_idx) {
+Subscription VideoCapturer::Subscribe(Subject<FrameBufferRef>::Callback callback, int stream_idx) {
     return streams_[IndexOf(stream_idx)].subject.Subscribe(std::move(callback));
 }
 
@@ -41,7 +40,7 @@ void VideoCapturer::SetSize(int width, int height, int stream_idx) {
     streams_[stream_idx].height = height;
 }
 
-void VideoCapturer::Publish(const V4L2FrameBufferRef &frame, int stream_idx) {
+void VideoCapturer::Publish(const FrameBufferRef &frame, int stream_idx) {
     auto &stream = streams_[stream_idx];
     {
         std::lock_guard<std::mutex> lock(stream.mutex);

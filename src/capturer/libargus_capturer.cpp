@@ -280,12 +280,11 @@ bool LibargusCapturer::StreamHandler::PrepareBuffers(Argus::OutputStream *stream
     return true;
 }
 
-V4L2FrameBufferRef LibargusCapturer::StreamHandler::WrapBuffer(int dma_fd,
-                                                               timeval timestamp) const {
-    auto v4l2_buffer = V4L2Buffer::FromCapturedPlane(nullptr, width() * height() * 3 / 2, dma_fd, 0,
-                                                     V4L2_PIX_FMT_NV12);
-    v4l2_buffer.timestamp = timestamp;
-    return V4L2FrameBuffer::Create(width(), height(), v4l2_buffer);
+FrameBufferRef LibargusCapturer::StreamHandler::WrapBuffer(int dma_fd, timeval timestamp) const {
+    const uint32_t size = width() * height() * 3 / 2;
+    return FrameBuffer::Create(
+        width(), height(),
+        {.size = size, .dma_fd = dma_fd, .format = V4L2_PIX_FMT_NV12, .timestamp = timestamp});
 }
 
 void LibargusCapturer::StreamHandler::CaptureImage() {

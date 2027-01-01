@@ -36,9 +36,7 @@ int main(int argc, char *argv[]) {
     int frame_count = 0;
     auto start_time = std::chrono::steady_clock::now();
 
-    auto observer = capturer->Subscribe([&](V4L2FrameBufferRef frame_buffer) {
-        auto buffer = frame_buffer->GetRawBuffer();
-
+    auto observer = capturer->Subscribe([&](FrameBufferRef frame_buffer) {
         auto cam_current_time = std::chrono::steady_clock::now();
         cam_frame_count++;
 
@@ -58,7 +56,7 @@ int main(int argc, char *argv[]) {
                 .count();
         printf("Camera time: %ld ms, camera fd: %d\n", time_to_start, frame_buffer->GetDmaFd());
 
-        scaler->EmplaceBuffer(frame_buffer, [&](V4L2FrameBufferRef scaled_buffer) {
+        scaler->EmplaceBuffer(frame_buffer, [&](FrameBufferRef scaled_buffer) {
             auto current_time = std::chrono::steady_clock::now();
             auto latency_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(current_time - start_time)
@@ -68,8 +66,7 @@ int main(int argc, char *argv[]) {
             printf("Scaler time: %ld ms, src fd(%d) to dst fd(%d)\n", latency_ms,
                    frame_buffer->GetDmaFd(), scaled_fd);
 
-            encoder->EmplaceBuffer(scaled_buffer, [&,
-                                                   scaled_fd](V4L2FrameBufferRef encoded_buffer) {
+            encoder->EmplaceBuffer(scaled_buffer, [&, scaled_fd](FrameBufferRef encoded_buffer) {
                 if (is_finished) {
                     return;
                 }

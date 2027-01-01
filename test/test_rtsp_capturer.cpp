@@ -31,7 +31,7 @@ int main(int argc, char *argv[]) {
     std::atomic<bool> dma_frames{false};
 
     {
-        auto subscription = capturer->Subscribe([&](V4L2FrameBufferRef frame_buffer) {
+        auto subscription = capturer->Subscribe([&](FrameBufferRef frame_buffer) {
             int n = ++frames;
             if (n == 1) {
                 first_frame = std::chrono::steady_clock::now().time_since_epoch().count();

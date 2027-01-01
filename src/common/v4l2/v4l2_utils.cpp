@@ -1,4 +1,5 @@
-#include "v4l2/v4l2_utils.h"
+#include "common/v4l2/v4l2_utils.h"
+#include "common/frame_buffer.h"
 #include "common/logging.h"
 
 #include <errno.h>

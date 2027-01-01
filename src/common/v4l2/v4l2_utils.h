@@ -5,7 +5,14 @@
 #include <stdint.h>
 #include <vector>
 
-#include "common/v4l2_buffer.h"
+// One buffer in the queue of a driver.
+struct V4L2Buffer {
+    void *start = nullptr;
+    uint32_t length = 0;
+    int dmafd = -1;
+    v4l2_buffer inner = {};
+    v4l2_plane plane[VIDEO_MAX_PLANES] = {};
+};
 
 struct V4L2BufferGroup {
     int fd = -1;

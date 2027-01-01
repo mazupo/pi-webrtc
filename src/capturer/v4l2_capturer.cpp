@@ -35,19 +35,18 @@ constexpr ControlSetting kH264Controls[] = {
 };
 
 // Why a JPEG frame cannot be sent, or nullptr. Adds the end marker some USB cameras leave off.
-const char *JpegProblem(V4L2Buffer &buffer, uint32_t capacity) {
-    if ((buffer.flags & V4L2_BUF_FLAG_ERROR) != 0) {
+const char *JpegProblem(const V4L2Buffer &memory, v4l2_buffer &jpeg) {
+    if ((jpeg.flags & V4L2_BUF_FLAG_ERROR) != 0) {
         return "the driver marked it broken";
     }
-    auto *data = static_cast<uint8_t *>(buffer.start);
-    if (libyuv::ValidateJpeg(data, buffer.length)) {
+    auto *data = static_cast<uint8_t *>(memory.start);
+    if (libyuv::ValidateJpeg(data, jpeg.bytesused)) {
         return nullptr;
     }
-    if (buffer.length + 2 <= capacity) {
-        data[buffer.length] = 0xff;
-        data[buffer.length + 1] = 0xd9;
-        buffer.length += 2;
-        if (libyuv::ValidateJpeg(data, buffer.length)) {
+    if (jpeg.bytesused + 2 <= memory.length) {
+        data[jpeg.bytesused++] = 0xff;
+        data[jpeg.bytesused++] = 0xd9;
+        if (libyuv::ValidateJpeg(data, jpeg.bytesused)) {
             return nullptr;
         }
     }
@@ -86,7 +85,7 @@ void V4L2Capturer::Open() {
     if (IsCompressedFormat() && !decoder_) {
         decoder_ = CreateVideoDecoder({width(), height(), format_, hw_accel_});
         if (!decoder_) {
-            throw std::runtime_error("no decoder for " + v4l2_util::FourccToString(format_));
+            throw std::runtime_error("no decoder for " + FourccToString(format_));
         }
     }
 
@@ -115,8 +114,7 @@ void V4L2Capturer::Open() {
         ERROR_PRINT("Unable to set the resolution: %dx%d", width(), height());
     }
     if (decoder_ && format_ != requested_format_) {
-        throw std::runtime_error("the camera does not send " +
-                                 v4l2_util::FourccToString(requested_format_));
+        throw std::runtime_error("the camera does not send " + FourccToString(requested_format_));
     }
 
     if (format_ == V4L2_PIX_FMT_H264 &&
@@ -181,9 +179,9 @@ bool V4L2Capturer::Capture() {
     }
     dequeue_failures_ = 0;
 
-    auto buffer = V4L2Buffer::FromV4L2((uint8_t *)capture_.buffers[buf.index].start, buf, format_);
+    const auto &memory = capture_.buffers[buf.index];
     if (format_ == V4L2_PIX_FMT_MJPEG) {
-        if (auto problem = JpegProblem(buffer, capture_.buffers[buf.index].length)) {
+        if (auto problem = JpegProblem(memory, buf)) {
             if (int dropped = dropped_frames_.Add()) {
                 WARN_PRINT("Dropped %d MJPEG frames from %s. The last one: %s.", dropped,
                            name_.c_str(), problem);
@@ -192,13 +190,19 @@ bool V4L2Capturer::Capture() {
             return true;
         }
     }
-    auto frame_buffer = V4L2FrameBuffer::Create(width(), height(), buffer);
+    const bool is_keyframe = (buf.flags & V4L2_BUF_FLAG_KEYFRAME) != 0;
+    auto frame_buffer = FrameBuffer::Create(width(), height(),
+                                            {.data = memory.start,
+                                             .size = buf.bytesused,
+                                             .format = format_,
+                                             .is_keyframe = is_keyframe,
+                                             .timestamp = buf.timestamp});
 
     if (latency::Enabled()) {
-        latency::RecordCapture(latency::SensorUs(buffer.timestamp), latency::NowUs());
+        latency::RecordCapture(latency::SensorUs(buf.timestamp), latency::NowUs());
     }
     if (decoder_ && format_ == V4L2_PIX_FMT_H264) {
-        if ((buffer.flags & V4L2_BUF_FLAG_KEYFRAME) != 0) {
+        if (is_keyframe) {
             has_first_keyframe_ = true;
         }
         if (!has_first_keyframe_) {
@@ -208,12 +212,12 @@ bool V4L2Capturer::Capture() {
     }
 
     if (decoder_) {
-        decoder_->EmplaceBuffer(
-            frame_buffer, [this, timestamp = buffer.timestamp](V4L2FrameBufferRef decoded_buffer) {
-                // hw decoder doesn't output timestamps.
-                decoded_buffer->SetTimestamp(timestamp);
-                Publish(decoded_buffer);
-            });
+        decoder_->EmplaceBuffer(frame_buffer,
+                                [this, timestamp = buf.timestamp](FrameBufferRef decoded_buffer) {
+                                    // hw decoder doesn't output timestamps.
+                                    decoded_buffer->SetTimestamp(timestamp);
+                                    Publish(decoded_buffer);
+                                });
     } else {
         frame_buffer->SetToken(raw_frames_);
         Publish(frame_buffer);

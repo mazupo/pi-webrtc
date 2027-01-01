@@ -15,8 +15,8 @@ class FfmpegDecoder : public FrameProcessor {
     FfmpegDecoder(DecoderConfig config, bool try_hw);
     ~FfmpegDecoder() override;
 
-    void EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                       std::function<void(V4L2FrameBufferRef)> on_capture) override;
+    void EmplaceBuffer(FrameBufferRef frame_buffer,
+                       std::function<void(FrameBufferRef)> on_capture) override;
 
   protected:
     bool Initialize() override;
@@ -32,7 +32,7 @@ class FfmpegDecoder : public FrameProcessor {
     bool format_reported_;
 
     bool UseDrmHwaccel(const AVCodec *codec);
-    void Output(const AVFrame *frame, const std::function<void(V4L2FrameBufferRef)> &on_capture);
+    void Output(const AVFrame *frame, const std::function<void(FrameBufferRef)> &on_capture);
 };
 
 #endif // FFMPEG_DECODER_H_

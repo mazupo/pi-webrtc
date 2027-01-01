@@ -5,10 +5,10 @@
 #include <mutex>
 #include <unistd.h>
 
-void WriteImage(V4L2Buffer buffer, int index) {
+void WriteImage(const FrameBufferRef &frame, int index) {
     printf("Dequeue buffer index: %d\n"
            "  bytesused: %d\n",
-           index, buffer.length);
+           index, frame->size());
 
     std::string filename = "img" + std::to_string(index) + ".jpg";
     int outfd = open(filename.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
@@ -17,7 +17,7 @@ void WriteImage(V4L2Buffer buffer, int index) {
         outfd = open(filename.c_str(), O_WRONLY);
     }
 
-    write(outfd, buffer.start, buffer.length);
+    write(outfd, frame->Data(), frame->size());
 }
 
 int main(int argc, char *argv[]) {
@@ -34,9 +34,9 @@ int main(int argc, char *argv[]) {
                               .hw_accel = true};
 
     auto capturer = V4L2Capturer::Create(config);
-    auto observer = capturer->Subscribe([&](V4L2FrameBufferRef frame_buffer) {
+    auto observer = capturer->Subscribe([&](FrameBufferRef frame_buffer) {
         if (i < images_nb) {
-            WriteImage(frame_buffer->GetRawBuffer(), ++i);
+            WriteImage(frame_buffer, ++i);
         } else {
             is_finished = true;
             cond_var.notify_all();

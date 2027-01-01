@@ -1,7 +1,7 @@
 #include "codecs/jetson/jetson_encoder.h"
+#include "common/frame_buffer.h"
 #include "common/latency_tracer.h"
 #include "common/logging.h"
-#include "common/v4l2_buffer.h"
 #include <algorithm>
 #include <cstring>
 
@@ -242,8 +242,8 @@ void JetsonEncoder::Start() {
     abort_ = false;
 }
 
-void JetsonEncoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                                  std::function<void(V4L2FrameBufferRef)> on_capture) {
+void JetsonEncoder::EmplaceBuffer(FrameBufferRef frame_buffer,
+                                  std::function<void(FrameBufferRef)> on_capture) {
     if (encoder_->isInError()) {
         ERROR_PRINT("ERROR in encoder");
         return;
@@ -291,7 +291,7 @@ void JetsonEncoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
 
     if (latency::Enabled()) {
         const int64_t queued_us = latency::NowUs();
-        capturing_tasks_.push([on_capture, queued_us](V4L2FrameBufferRef encoded_buffer) {
+        capturing_tasks_.push([on_capture, queued_us](FrameBufferRef encoded_buffer) {
             latency::RecordSince(latency::Stage::kHwEncodeDwell, queued_us);
             on_capture(encoded_buffer);
         });
@@ -319,13 +319,14 @@ bool JetsonEncoder::EncoderCapturePlaneDqCallback(struct v4l2_buffer *v4l2_buf, 
 
     auto item = thiz->capturing_tasks_.pop();
     if (item) {
-        auto v4l2buffer = V4L2Buffer::FromCapturedPlane(
-            buffer->planes[0].data, buffer->planes[0].bytesused, buffer->planes[0].fd,
-            v4l2_buf->flags, thiz->config_.dst_pix_fmt);
-        auto encoded_frame_buffer =
-            V4L2FrameBuffer::Create(thiz->config_.width, thiz->config_.height, v4l2buffer);
+        const auto &plane = buffer->planes[0];
         auto task = item.value();
-        task(encoded_frame_buffer);
+        task(FrameBuffer::Create(thiz->config_.width, thiz->config_.height,
+                                 {.data = plane.data,
+                                  .size = plane.bytesused,
+                                  .dma_fd = plane.fd,
+                                  .format = thiz->config_.dst_pix_fmt,
+                                  .is_keyframe = (v4l2_buf->flags & V4L2_BUF_FLAG_KEYFRAME) != 0}));
     }
 
     if (thiz->encoder_->capture_plane.qBuffer(*v4l2_buf, NULL) < 0) {

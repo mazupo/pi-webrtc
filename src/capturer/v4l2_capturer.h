@@ -7,8 +7,8 @@
 #include "capturer/video_capturer.h"
 #include "codecs/frame_processor.h"
 #include "common/drop_counter.h"
-#include "common/v4l2_frame_buffer.h"
-#include "v4l2/v4l2_utils.h"
+#include "common/frame_buffer.h"
+#include "common/v4l2/v4l2_utils.h"
 
 class V4L2Capturer : public VideoCapturer {
   public:

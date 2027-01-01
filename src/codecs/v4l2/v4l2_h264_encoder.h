@@ -10,7 +10,7 @@
 
 #include "codecs/rtc_encoder_config.h"
 #include "codecs/v4l2/v4l2_encoder.h"
-#include "common/v4l2_buffer.h"
+#include "common/frame_buffer.h"
 
 class V4L2H264Encoder : public webrtc::VideoEncoder {
   public:
@@ -39,7 +39,7 @@ class V4L2H264Encoder : public webrtc::VideoEncoder {
     std::optional<webrtc::VideoPlayoutDelay> playout_delay_;
     std::unique_ptr<V4L2Encoder> encoder_;
 
-    virtual void SendFrame(const webrtc::VideoFrame &frame, V4L2Buffer &encoded_buffer);
+    virtual void SendFrame(const webrtc::VideoFrame &frame, const FrameBuffer &encoded_buffer);
 };
 
 #endif

@@ -11,9 +11,9 @@ extern "C" {
 }
 
 #include "codecs/decoder_factory.h"
+#include "common/frame_buffer.h"
 #include "common/latency_tracer.h"
 #include "common/logging.h"
-#include "common/v4l2_buffer.h"
 
 namespace {
 
@@ -91,7 +91,7 @@ void RtspCapturer::Open() {
         throw std::runtime_error("the stream uses a codec other than H264, H265 or MJPEG");
     }
 
-    const auto codec = v4l2_util::FourccToString(format);
+    const auto codec = FourccToString(format);
     if (!decoder_) {
         decoder_ = CreateVideoDecoder({width, height, format, config_.hw_accel});
         if (!decoder_) {
@@ -108,8 +108,8 @@ void RtspCapturer::Open() {
     } else if (format != format_ || width != this->width() || height != this->height()) {
         // The decoder and the recorder keep the first size and codec.
         ERROR_PRINT("The RTSP stream changed from %s %dx%d to %s %dx%d; restart to follow it.",
-                    v4l2_util::FourccToString(format_).c_str(), this->width(), this->height(),
-                    codec.c_str(), width, height);
+                    FourccToString(format_).c_str(), this->width(), this->height(), codec.c_str(),
+                    width, height);
         // Stops pi-webrtc the normal way, so all recordings are finished.
         std::raise(SIGTERM);
         wait_.For(std::chrono::minutes(1));
@@ -179,21 +179,23 @@ bool RtspCapturer::Capture() {
         latency::RecordCapture(latency::SensorUs(timestamp), latency::NowUs());
     }
 
-    uint32_t flags = keyframe ? V4L2_BUF_FLAG_KEYFRAME : 0;
     const AVCodecParameters *codecpar = fmt_ctx_->streams[stream_index_]->codecpar;
     bool prepend = !has_first_keyframe_ && IsAnnexB(codecpar->extradata, codecpar->extradata_size);
     has_first_keyframe_ = true;
 
-    V4L2FrameBufferRef frame_buffer;
+    FrameBufferRef frame_buffer;
     if (!prepend) {
         // Decoders copy or decode the packet inside EmplaceBuffer(), so no copy is needed here.
-        frame_buffer = V4L2FrameBuffer::Create(
-            width(), height(),
-            V4L2Buffer(packet_->data, format_, packet_->size, -1, flags, timestamp));
+        frame_buffer = FrameBuffer::Create(width(), height(),
+                                           {.data = packet_->data,
+                                            .size = static_cast<uint32_t>(packet_->size),
+                                            .format = format_,
+                                            .is_keyframe = keyframe,
+                                            .timestamp = timestamp});
     } else {
         // Copied to prepend the parameter sets.
         size_t prefix = codecpar->extradata_size;
-        frame_buffer = V4L2FrameBuffer::Create(width(), height(), prefix + packet_->size, format_);
+        frame_buffer = FrameBuffer::Create(width(), height(), prefix + packet_->size, format_);
         memcpy(frame_buffer->MutableData(), codecpar->extradata, prefix);
         memcpy(frame_buffer->MutableData() + prefix, packet_->data, packet_->size);
         frame_buffer->SetTimestamp(timestamp);
@@ -204,8 +206,8 @@ bool RtspCapturer::Capture() {
     return true;
 }
 
-void RtspCapturer::OnFrame(V4L2FrameBufferRef frame_buffer, timeval timestamp) {
-    decoder_->EmplaceBuffer(frame_buffer, [this, timestamp](V4L2FrameBufferRef decoded_buffer) {
+void RtspCapturer::OnFrame(FrameBufferRef frame_buffer, timeval timestamp) {
+    decoder_->EmplaceBuffer(frame_buffer, [this, timestamp](FrameBufferRef decoded_buffer) {
         decoded_buffer->SetTimestamp(timestamp);
         Publish(decoded_buffer);
     });

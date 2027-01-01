@@ -20,9 +20,9 @@ int main() {
 
     std::mutex mtx;
     std::condition_variable frame_came;
-    V4L2FrameBufferRef latest;
+    FrameBufferRef latest;
     int frames_seen = 0;
-    auto observer = capturer->Subscribe([&](V4L2FrameBufferRef frame_buffer) {
+    auto observer = capturer->Subscribe([&](FrameBufferRef frame_buffer) {
         std::lock_guard<std::mutex> lock(mtx);
         latest = frame_buffer;
         frames_seen++;
@@ -48,7 +48,7 @@ int main() {
                                                       .dst_pix_fmt = V4L2_PIX_FMT_H264});
                 std::atomic<int> encoded{0};
                 for (int i = 0; i < frames; i++) {
-                    encoder->EmplaceBuffer(next_frame(), [&](V4L2FrameBufferRef) {
+                    encoder->EmplaceBuffer(next_frame(), [&](FrameBufferRef) {
                         encoded++;
                     });
                 }

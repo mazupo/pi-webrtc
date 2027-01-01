@@ -1,5 +1,5 @@
-#ifndef JSON_FIELD_H_
-#define JSON_FIELD_H_
+#ifndef SIGNALING_JSON_FIELD_H_
+#define SIGNALING_JSON_FIELD_H_
 
 #include <string>
 
@@ -17,4 +17,4 @@ inline int IntField(const nlohmann::json &object, const char *name) {
     return field != object.end() && field->is_number() ? field->get<int>() : 0;
 }
 
-#endif // JSON_FIELD_H_
+#endif // SIGNALING_JSON_FIELD_H_

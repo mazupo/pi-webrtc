@@ -66,7 +66,6 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 target_link_libraries(${PROJECT_NAME} PUBLIC
     common
     codecs
-    v4l2_utils
     avformat
     avcodec
     avutil

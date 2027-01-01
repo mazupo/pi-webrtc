@@ -1,7 +1,7 @@
 #include "codecs/jetson/jetson_decoder.h"
+#include "common/frame_buffer.h"
 #include "common/latency_tracer.h"
 #include "common/logging.h"
-#include "common/v4l2_buffer.h"
 
 #include <algorithm>
 #include <cstring>
@@ -84,8 +84,7 @@ JetsonDecoder::~JetsonDecoder() {
 bool JetsonDecoder::Initialize() {
     if (config_.src_pix_fmt != V4L2_PIX_FMT_MJPEG && config_.src_pix_fmt != V4L2_PIX_FMT_H264 &&
         config_.src_pix_fmt != V4L2_PIX_FMT_HEVC) {
-        ERROR_PRINT("Unsupported source format: %s",
-                    v4l2_util::FourccToString(config_.src_pix_fmt).c_str());
+        ERROR_PRINT("Unsupported source format: %s", FourccToString(config_.src_pix_fmt).c_str());
         return false;
     }
     if (!CreateVideoDecoder()) {
@@ -187,7 +186,7 @@ bool JetsonDecoder::EnsureCapturePlane() {
             warned_slow_start_ = true;
             WARN_PRINT("The %s decoder has not found a frame to start from yet; it waits for the "
                        "next IDR frame. Set the camera's IDR or keyframe interval to 1-2 seconds.",
-                       v4l2_util::FourccToString(config_.src_pix_fmt).c_str());
+                       FourccToString(config_.src_pix_fmt).c_str());
         }
         return false;
     }
@@ -209,10 +208,8 @@ bool JetsonDecoder::SetupCapturePlane() {
     if (decoder_->capture_plane.getCrop(crop) < 0)
         ORIGINATE_ERROR("Could not get capture plane crop");
 
-    INFO_PRINT("Decoded %s stream: %s(%dx%d)",
-               v4l2_util::FourccToString(config_.src_pix_fmt).c_str(),
-               v4l2_util::FourccToString(format.fmt.pix_mp.pixelformat).c_str(), crop.c.width,
-               crop.c.height);
+    INFO_PRINT("Decoded %s stream: %s(%dx%d)", FourccToString(config_.src_pix_fmt).c_str(),
+               FourccToString(format.fmt.pix_mp.pixelformat).c_str(), crop.c.width, crop.c.height);
 
     if (decoder_->setCapturePlaneFormat(format.fmt.pix_mp.pixelformat, format.fmt.pix_mp.width,
                                         format.fmt.pix_mp.height) < 0)
@@ -258,8 +255,8 @@ bool JetsonDecoder::PrepareCaptureBuffer() {
     return true;
 }
 
-void JetsonDecoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
-                                  std::function<void(V4L2FrameBufferRef)> on_capture) {
+void JetsonDecoder::EmplaceBuffer(FrameBufferRef frame_buffer,
+                                  std::function<void(FrameBufferRef)> on_capture) {
     if (abort_ || decoder_->isInError()) {
         return;
     }
@@ -311,7 +308,7 @@ void JetsonDecoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
 
     if (latency::Enabled()) {
         const int64_t queued_us = latency::NowUs();
-        capturing_tasks_.push([on_capture, queued_us](V4L2FrameBufferRef decoded_buffer) {
+        capturing_tasks_.push([on_capture, queued_us](FrameBufferRef decoded_buffer) {
             latency::RecordSince(latency::Stage::kHwDecodeDwell, queued_us);
             on_capture(decoded_buffer);
         });
@@ -322,7 +319,7 @@ void JetsonDecoder::EmplaceBuffer(V4L2FrameBufferRef frame_buffer,
 }
 
 void JetsonDecoder::Transform(int src_dma_fd,
-                              const std::function<void(V4L2FrameBufferRef)> &on_capture) {
+                              const std::function<void(FrameBufferRef)> &on_capture) {
     const bool traced = latency::Enabled();
 
     auto item = free_buffers_.pop();
@@ -352,9 +349,9 @@ void JetsonDecoder::Transform(int src_dma_fd,
         return;
     }
 
-    auto v4l2_buffer =
-        V4L2Buffer::FromCapturedPlane(nullptr, frame_size_, dst_dma_fd, 0, V4L2_PIX_FMT_NV12);
-    on_capture(V4L2FrameBuffer::Create(config_.width, config_.height, v4l2_buffer));
+    on_capture(FrameBuffer::Create(
+        config_.width, config_.height,
+        {.size = frame_size_, .dma_fd = dst_dma_fd, .format = V4L2_PIX_FMT_NV12}));
     free_buffers_.push(dst_dma_fd);
 }
 

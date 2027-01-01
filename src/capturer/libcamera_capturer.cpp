@@ -10,9 +10,9 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 
+#include "common/frame_buffer.h"
 #include "common/latency_tracer.h"
 #include "common/logging.h"
-#include "common/v4l2_buffer.h"
 #include <libcamera/base/unique_fd.h>
 #include <libcamera/geometry.h>
 
@@ -437,8 +437,12 @@ void LibcameraCapturer::RequestComplete(libcamera::Request *request) {
         int length = mapped_buffers_[fd].second;
         timeval tv = ToTimeval(buffer->metadata().timestamp);
 
-        auto v4l2_buffer = V4L2Buffer::FromLibcamera((uint8_t *)data, length, fd, tv, format_);
-        auto frame_buffer = V4L2FrameBuffer::Create(width(i), height(i), v4l2_buffer);
+        auto frame_buffer = FrameBuffer::Create(width(i), height(i),
+                                                {.data = data,
+                                                 .size = static_cast<uint32_t>(length),
+                                                 .dma_fd = fd,
+                                                 .format = format_,
+                                                 .timestamp = tv});
         if (traced && i == 0) {
             latency::RecordCapture(latency::SensorUs(tv), callback_start_us);
         }

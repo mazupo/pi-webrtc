@@ -18,7 +18,7 @@ std::unique_ptr<V4L2Decoder> V4L2Decoder::Create(DecoderConfig config) {
     }
     if (config.src_pix_fmt != V4L2_PIX_FMT_H264 && config.src_pix_fmt != V4L2_PIX_FMT_MJPEG) {
         WARN_PRINT("The V4L2 hardware decoder does not support %s.",
-                   v4l2_util::FourccToString(config.src_pix_fmt).c_str());
+                   FourccToString(config.src_pix_fmt).c_str());
         return nullptr;
     }
     if (config.width > MAX_WIDTH || config.height > MAX_HEIGHT) {

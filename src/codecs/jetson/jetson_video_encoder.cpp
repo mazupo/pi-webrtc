@@ -1,6 +1,6 @@
 #include "codecs/jetson/jetson_video_encoder.h"
+#include "common/frame_buffer.h"
 #include "common/logging.h"
-#include "common/v4l2_frame_buffer.h"
 
 #include <media/base/media_constants.h>
 #include <modules/video_coding/include/video_codec_interface.h>
@@ -128,7 +128,7 @@ int32_t JetsonVideoEncoder::Encode(const webrtc::VideoFrame &frame,
         return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
     }
 
-    auto v4l2_frame_buffer = V4L2FrameBufferRef(static_cast<V4L2FrameBuffer *>(frame_buffer.get()));
+    auto native_buffer = FrameBufferRef(static_cast<FrameBuffer *>(frame_buffer.get()));
 
     if (!encoder_) {
         auto codec_fmt = GetV4L2CodecFormat(codec_.codecType);
@@ -142,7 +142,7 @@ int32_t JetsonVideoEncoder::Encode(const webrtc::VideoFrame &frame,
         config.bitrate = target_bitrate_bps_;
         config.max_bitrate = codec_.maxBitrate * 1000;
         config.dst_pix_fmt = codec_fmt;
-        config.is_dma_src = v4l2_frame_buffer->GetDmaFd() > 0;
+        config.is_dma_src = native_buffer->GetDmaFd() > 0;
         config.keyframe_interval = kKeyFrameIntervalFrames;
         config.idr_interval = kKeyFrameIntervalFrames;
         encoder_ = JetsonEncoder::Create(config);
@@ -152,9 +152,8 @@ int32_t JetsonVideoEncoder::Encode(const webrtc::VideoFrame &frame,
         encoder_->ForceKeyFrame();
     }
 
-    encoder_->EmplaceBuffer(v4l2_frame_buffer, [this, frame](V4L2FrameBufferRef encoded_buffer) {
-        auto v4l2buffer = encoded_buffer->GetRawBuffer();
-        SendFrame(frame, v4l2buffer);
+    encoder_->EmplaceBuffer(native_buffer, [this, frame](FrameBufferRef encoded_buffer) {
+        SendFrame(frame, *encoded_buffer);
     });
 
     return WEBRTC_VIDEO_CODEC_OK;
@@ -197,9 +196,10 @@ webrtc::VideoEncoder::EncoderInfo JetsonVideoEncoder::GetEncoderInfo() const {
     return info;
 }
 
-void JetsonVideoEncoder::SendFrame(const webrtc::VideoFrame &frame, V4L2Buffer &encoded_buffer) {
-    auto encoded_image_buffer =
-        webrtc::EncodedImageBuffer::Create((uint8_t *)encoded_buffer.start, encoded_buffer.length);
+void JetsonVideoEncoder::SendFrame(const webrtc::VideoFrame &frame,
+                                   const FrameBuffer &encoded_buffer) {
+    auto encoded_image_buffer = webrtc::EncodedImageBuffer::Create(
+        static_cast<const uint8_t *>(encoded_buffer.Data()), encoded_buffer.size());
 
     webrtc::CodecSpecificInfo codec_specific;
     codec_specific.codecType = codec_.codecType;
@@ -218,7 +218,7 @@ void JetsonVideoEncoder::SendFrame(const webrtc::VideoFrame &frame, V4L2Buffer &
     encoded_image_.ntp_time_ms_ = frame.ntp_time_ms();
     encoded_image_.rotation_ = frame.rotation();
     encoded_image_.SetPlayoutDelay(playout_delay_);
-    encoded_image_._frameType = encoded_buffer.flags & V4L2_BUF_FLAG_KEYFRAME
+    encoded_image_._frameType = encoded_buffer.is_keyframe()
                                     ? webrtc::VideoFrameType::kVideoFrameKey
                                     : webrtc::VideoFrameType::kVideoFrameDelta;
 

@@ -58,7 +58,7 @@ class LibargusCapturer : public VideoCapturer {
 
         int width() const { return capturer_.width(stream_idx_); }
         int height() const { return capturer_.height(stream_idx_); }
-        V4L2FrameBufferRef WrapBuffer(int dma_fd, timeval timestamp) const;
+        FrameBufferRef WrapBuffer(int dma_fd, timeval timestamp) const;
         void CaptureImage();
     };
 

@@ -147,8 +147,8 @@ void V4L2Codec::Start() {
     worker_->Run();
 }
 
-void V4L2Codec::EmplaceBuffer(V4L2FrameBufferRef buffer,
-                              std::function<void(V4L2FrameBufferRef)> on_capture) {
+void V4L2Codec::EmplaceBuffer(FrameBufferRef buffer,
+                              std::function<void(FrameBufferRef)> on_capture) {
     auto item =
         input_wait_ms_ > 0 ? output_buffer_index_.pop(input_wait_ms_) : output_buffer_index_.pop();
     if (!item) {
@@ -190,7 +190,7 @@ void V4L2Codec::EmplaceBuffer(V4L2FrameBufferRef buffer,
     if (latency::Enabled()) {
         const int64_t queued_us = latency::NowUs();
         const latency::Stage stage = dwell_stage_;
-        capturing_tasks_.push([on_capture, queued_us, stage](V4L2FrameBufferRef encoded_buffer) {
+        capturing_tasks_.push([on_capture, queued_us, stage](FrameBufferRef encoded_buffer) {
             latency::RecordSince(stage, queued_us);
             on_capture(encoded_buffer);
         });
@@ -200,14 +200,14 @@ void V4L2Codec::EmplaceBuffer(V4L2FrameBufferRef buffer,
     capturing_tasks_.push(on_capture);
 }
 
-bool V4L2Codec::NeedsRepack(V4L2FrameBufferRef buffer) const {
+bool V4L2Codec::NeedsRepack(FrameBufferRef buffer) const {
     auto format = buffer->format();
     return (format == V4L2_PIX_FMT_YUV420 || format == V4L2_PIX_FMT_NV12) &&
            (buffer->stride() != static_cast<int>(output_.bytesperline) ||
             buffer->plane_height() != static_cast<int>(output_.height));
 }
 
-void V4L2Codec::CopyPlanes(V4L2FrameBufferRef buffer, uint8_t *dst) const {
+void V4L2Codec::CopyPlanes(FrameBufferRef buffer, uint8_t *dst) const {
     const auto *src = static_cast<const uint8_t *>(buffer->Data());
     int width = buffer->width();
     int height = buffer->height();
@@ -279,10 +279,14 @@ bool V4L2Codec::CaptureBuffer() {
             return false;
         }
 
-        auto buffer = V4L2Buffer::FromCapturedPlane(
-            capture_.buffers[buf.index].start, buf.m.planes[0].bytesused,
-            capture_.buffers[buf.index].dmafd, buf.flags, dst_fmt_);
-        auto frame_buffer = V4L2FrameBuffer::Create(width_, height_, buffer);
+        const auto &memory = capture_.buffers[buf.index];
+        auto frame_buffer =
+            FrameBuffer::Create(width_, height_,
+                                {.data = memory.start,
+                                 .size = buf.m.planes[0].bytesused,
+                                 .dma_fd = memory.dmafd,
+                                 .format = dst_fmt_,
+                                 .is_keyframe = (buf.flags & V4L2_BUF_FLAG_KEYFRAME) != 0});
         if (capture_.bytesperline > 0) {
             frame_buffer->SetLayout(capture_.bytesperline, capture_.height);
         }

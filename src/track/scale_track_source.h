@@ -32,7 +32,7 @@ class ScaleTrackSource : public webrtc::AdaptedVideoTrackSource {
     // Last, so it ends before the members its callback uses.
     Subscription subscription_;
 
-    void OnFrameCaptured(V4L2FrameBufferRef frame_buffer);
+    void OnFrameCaptured(FrameBufferRef frame_buffer);
     void Send(webrtc::scoped_refptr<webrtc::VideoFrameBuffer> frame_buffer, int64_t timestamp_us,
               int64_t sensor_us);
 };
