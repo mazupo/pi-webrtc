@@ -3,6 +3,10 @@ name: Build for Jetson
 on:
   # release.yml runs it for a tag, and publishes its packages.
   workflow_call:
+    inputs:
+      test: # Runs the tests, and makes no packages.
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -15,8 +19,27 @@ env:
 jobs:
   prepare-env:
     runs-on: ubuntu-24.04-arm
+    outputs:
+      image: ${{ steps.image.outputs.key }}
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Name the image after this file
+        id: image
+        run: echo "key=jetson-docker-env-${{ hashFiles('.github/workflows/jetson-build.yml') }}" >> $GITHUB_OUTPUT
+
+      # A release always makes a new one, with the newest packages.
+      - name: Look for the image of an earlier run
+        id: saved
+        if: inputs.test
+        uses: actions/cache/restore@v4
+        with:
+          path: jetson-docker-env.tar
+          key: ${{ steps.image.outputs.key }}
+          lookup-only: true
+
       - name: Install dependencies
+        if: steps.saved.outputs.cache-hit != 'true'
         # The flag file skips nvidia-l4t-core's preinst check for a Jetson device tree.
         run: |
           docker run --name jetson-container -e DEBIAN_FRONTEND=noninteractive -v ${{ github.workspace }}:/app ubuntu:22.04 /usr/bin/bash -c "
@@ -72,27 +95,28 @@ jobs:
           "
 
       - name: Commit Docker Image
+        if: steps.saved.outputs.cache-hit != 'true'
         run: |
           docker commit jetson-container jetson-docker-env
           docker rm jetson-container
 
       - name: Save Docker image
+        if: steps.saved.outputs.cache-hit != 'true'
         run: docker save jetson-docker-env -o jetson-docker-env.tar
 
       - name: Cache Docker Image
-        uses: actions/cache@v4
+        if: steps.saved.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
           path: jetson-docker-env.tar
-          key: jetson-docker-env-${{ runner.os }}-${{ hashFiles('**/Dockerfile', '.github/workflows/**') }}
-          restore-keys: |
-            jetson-docker-env-${{ runner.os }}-
+          key: ${{ steps.image.outputs.key }}
 
   build:
     runs-on: ubuntu-24.04-arm
     needs: prepare-env
     strategy:
       matrix:
-        build_type: [Debug, Release]
+        build_type: ${{ fromJSON(inputs.test && '["Debug"]' || '["Debug", "Release"]') }}
 
     steps:
       - name: Checkout code
@@ -101,12 +125,11 @@ jobs:
           submodules: recursive
 
       - name: Restore Docker Image from Cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: jetson-docker-env.tar
-          key: jetson-docker-env-${{ runner.os }}-${{ hashFiles('**/Dockerfile', '.github/workflows/**') }}
-          restore-keys: |
-            jetson-docker-env-${{ runner.os }}-
+          key: ${{ needs.prepare-env.outputs.image }}
+          fail-on-cache-miss: true
 
       - name: Load Docker Image
         run: docker load -i jetson-docker-env.tar
@@ -121,16 +144,21 @@ jobs:
 
       - name: Build inside Docker
         run: |
-          docker run --rm -v ${{ github.workspace }}:/app jetson-docker-env /usr/bin/bash -c "
+          docker run --rm --user $(id -u):$(id -g) -v ${{ github.workspace }}:/app jetson-docker-env /usr/bin/bash -c "
             cd /app &&
             mkdir -p build &&
             cd build &&
-            cmake .. -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} &&
+            cmake .. -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DBUILD_TESTS=${{ inputs.test && 'ON' || 'OFF' }} &&
             make -j$(nproc)
           "
 
+      - name: Run the tests
+        if: inputs.test
+        run: docker run --rm --user $(id -u):$(id -g) -v ${{ github.workspace }}:/app jetson-docker-env ctest --test-dir /app/build --output-on-failure -j4
+
       - name: Zip binary
         id: zip-binary
+        if: ${{ !inputs.test }}
         run: |
           SUFFIX=$([ "${{ matrix.build_type }}" == "Release" ] && echo "" || echo "_debug")
           FILENAME="pi-webrtc_jetson-l4t-${{ steps.l4t.outputs.version }}${SUFFIX}.tar.gz"
@@ -144,6 +172,7 @@ jobs:
 
       # Kept a week, so a release that failed can be run again.
       - name: Upload build artifact
+        if: ${{ !inputs.test }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.zip-binary.outputs.filename }}
