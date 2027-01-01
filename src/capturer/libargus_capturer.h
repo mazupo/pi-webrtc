@@ -2,10 +2,13 @@
 #define LIBARGUS_CAPTURER_H_
 
 #include <atomic>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 #include "capturer/capture_config.h"
 #include "capturer/video_capturer.h"
+#include "common/nvidia/nv_dma_buffer.h"
 #include "common/worker.h"
 
 // Jetson Multimedia API
@@ -14,7 +17,6 @@
 #include <Argus/EGLImage.h>
 #include <Argus/Stream.h>
 #include <EGL/egl.h>
-#include <nvbufsurface.h>
 
 class LibargusCapturer : public VideoCapturer {
   public:
@@ -27,7 +29,8 @@ class LibargusCapturer : public VideoCapturer {
     // One output stream, on its own thread.
     class StreamHandler {
       public:
-        static constexpr int kBufferCount = 6;
+        // Argus needs 3, and up to 3 frames are in use.
+        static constexpr int kBufferCount = 8;
 
         StreamHandler(LibargusCapturer &capturer, int stream_idx)
             : capturer_(capturer),
@@ -37,28 +40,31 @@ class LibargusCapturer : public VideoCapturer {
         bool PrepareBuffers(Argus::OutputStream *stream);
         void StartCapture();
         void StopCapture();
-        // After StopCapture(), when nothing reads the last frames any more.
-        void ReleaseBuffers();
         // Failed tries since the last frame.
         int failures() const { return failures_; }
 
       private:
         struct CaptureBuffer {
-            int dma_fd = -1;
-            NvBufSurface *surface = nullptr;
+            std::shared_ptr<NvDmaBuffer> memory;
             Argus::UniqueObj<Argus::Buffer> argus_buffer;
+        };
+
+        // Takes buffers back from any thread, until the stream is gone.
+        struct Returns {
+            std::mutex mutex;
+            Argus::IBufferOutputStream *stream = nullptr;
         };
 
         LibargusCapturer &capturer_;
         const int stream_idx_;
         Argus::IBufferOutputStream *i_buffer_stream_ = nullptr;
+        std::shared_ptr<Returns> returns_;
         std::vector<std::unique_ptr<CaptureBuffer>> buffers_;
         std::atomic<int> failures_ = 0;
         std::unique_ptr<Worker> worker_;
 
         int width() const { return capturer_.width(stream_idx_); }
         int height() const { return capturer_.height(stream_idx_); }
-        FrameBufferRef WrapBuffer(int dma_fd, timeval timestamp) const;
         void CaptureImage();
     };
 

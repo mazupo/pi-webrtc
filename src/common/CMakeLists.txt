@@ -10,6 +10,11 @@ set(COMMON_FILES
 
 if(JETSON_PLATFORM)
     set(MULTIMEDIA_API_BASE /usr/src/jetson_multimedia_api)
+    list(APPEND COMMON_FILES
+        ${PROJECT_SOURCE_DIR}/nvidia/cuda_picture.cpp
+        ${PROJECT_SOURCE_DIR}/nvidia/nv_dma_buffer.cpp
+        ${PROJECT_SOURCE_DIR}/nvidia/scale_kernel.cu
+    )
 endif()
 
 add_library(${PROJECT_NAME} ${COMMON_FILES})
@@ -25,7 +30,6 @@ target_link_libraries(${PROJECT_NAME}
     ${WEBRTC_LIBRARY}
 )
 
-# frame_buffer.cpp reads libargus DMA buffers through NvBufSurface
 if(USE_LIBARGUS_CAPTURE)
     set(TEGRA_LIB_DIR /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/tegra)
     find_library(NVBUF_SURFACE_LIBRARY nvbufsurface HINTS ${TEGRA_LIB_DIR})
@@ -33,5 +37,7 @@ if(USE_LIBARGUS_CAPTURE)
     target_link_libraries(${PROJECT_NAME}
         ${NVBUF_SURFACE_LIBRARY}
         ${NVBUF_SURFACE_TRANSFORM_LIBRARY}
+        CUDA::cudart_static
+        EGL
     )
 endif()

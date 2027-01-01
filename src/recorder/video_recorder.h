@@ -2,6 +2,7 @@
 #define VIDEO_RECORDER_H_
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -14,6 +15,9 @@ extern "C" {
 #include "common/frame_buffer.h"
 #include "common/thread_safe_queue.h"
 #include "recorder/recorder.h"
+#if defined(JETSON_PLATFORM)
+#include "common/nvidia/nv_dma_buffer.h"
+#endif
 
 class VideoRecorder : public Recorder<FrameBufferRef> {
   public:
@@ -32,13 +36,22 @@ class VideoRecorder : public Recorder<FrameBufferRef> {
     int height;
     bool use_hw_;
     uint32_t format_;
-    ThreadSafeQueue<FrameBufferRef> frame_buffer_queue;
+    struct QueuedFrame {
+        FrameBufferRef frame;
+        std::chrono::steady_clock::time_point encode_at;
+    };
+    ThreadSafeQueue<QueuedFrame> frame_buffer_queue;
+#if defined(JETSON_PLATFORM)
+    std::unique_ptr<CudaStream> stream_;
+    std::shared_ptr<NvBufferQueue> free_buffers_;
+#endif
     std::mutex encoder_mtx_;
     struct timeval base_time_;
     std::atomic<bool> base_time_initialized;
     std::unique_ptr<FrameProcessor> encoder_;
 
     void InitializeEncoderCtx(AVCodecContext *&encoder) override;
+    FrameBufferRef Copy(const FrameBufferRef &frame);
     void Encode(FrameBufferRef frame_buffer);
     void OnEncoded(const void *start, uint32_t length, timeval timestamp, bool is_keyframe);
     bool IsEncoderReady();
