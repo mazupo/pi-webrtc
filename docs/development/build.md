@@ -101,7 +101,7 @@ The program is `build/pi-webrtc`.
 | --- | --- | --- |
 | `-DCMAKE_BUILD_TYPE` | `Debug` | `Debug`, `Release` |
 | `-DPLATFORM` | found from the OS | `raspberrypi`, `jetson` |
-| `-DBUILD_TEST` | none | Builds one test program instead of pi-webrtc: `whep`, `pulseaudio`, `recorder`, `media_files`, `unix-socket`, `gamepad`, `mqtt`, `openh264`, `v4l2_capturer`, `rtsp_capturer`, `v4l2_encoder`, `v4l2_decoder`, `v4l2_scaler`, `jetson_encoder`, `jetson_decoder`, `jetson_scaler`, `libargus`, `libcamera` |
+| `-DBUILD_TESTS` | `OFF` | `ON` also builds the programs in `test/`. |
 
 CMake finds the platform from `/etc/nv_tegra_release` (Jetson) or `/usr/bin/raspi-config` (Raspberry Pi).
 
@@ -112,6 +112,16 @@ CMake finds the platform from `/etc/nv_tegra_release` (Jetson) or `/usr/bin/rasp
 ```
 
 Then follow [Getting Started](../getting-started/README.md) from the "Watch in your browser" step.
+
+## Tests
+
+```bash
+cmake -B build -DBUILD_TESTS=ON
+cmake --build build -j$(nproc)
+ctest --test-dir build --output-on-failure
+```
+
+`ctest` runs the tests that need no hardware. The CI runs them for every pull request. The other programs in `build/test/` need a device. Run them by hand, for example `./build/test/test_libargus`.
 
 ## Code style
 

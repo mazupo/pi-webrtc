@@ -10,7 +10,7 @@ project(pi-webrtc)
 set(CMAKE_CXX_STANDARD 20)
 find_package(Threads REQUIRED)
 set(THREADS_PREFER_PTHREAD_FLAG ON)
-set(BUILD_TEST "" CACHE STRING "test")
+option(BUILD_TESTS "Build the programs in test/" OFF)
 
 # Global Compiler and Linker Options
 add_compile_options(-pipe)
@@ -95,7 +95,7 @@ target_include_directories(WebRTC::WebRTC SYSTEM INTERFACE
 )
 set(WEBRTC_LIBRARY WebRTC::WebRTC)
 
-message(STATUS "BUILD_TEST: ${BUILD_TEST}")
+message(STATUS "BUILD_TESTS: ${BUILD_TESTS}")
 message(STATUS "WEBRTC_INCLUDE_DIR: ${WEBRTC_INCLUDE_DIR}")
 message(STATUS "WEBRTC_LIBRARY: ${WEBRTC_LIBRARY_PATH}")
 
@@ -112,120 +112,13 @@ add_subdirectory(src/player)
 add_subdirectory(src/signaling)
 add_subdirectory(src/track)
 
-if(BUILD_TEST STREQUAL "whep")
-    add_executable(test-whep test/test_whep.cpp)
-    target_link_libraries(test-whep
-        signaling
-    )
-elseif(BUILD_TEST STREQUAL "pulseaudio")
-    add_executable(test-pulseaudio test/test_pulseaudio.cpp)
-    target_link_libraries(test-pulseaudio
-        pulse-simple pulse
-    )
-elseif(BUILD_TEST STREQUAL "recorder")
-    add_executable(test-recorder test/test_recorder.cpp)
-    target_link_libraries(test-recorder
-        recorder
-    )
-elseif(BUILD_TEST STREQUAL "media_files")
-    add_executable(test-media-files test/test_media_files.cpp)
-    target_link_libraries(test-media-files
-        recorder
-    )
-elseif(BUILD_TEST STREQUAL "unix-socket")
-    add_executable(test_unix_socket test/test_unix_socket_server.cpp)
-    target_link_libraries(test_unix_socket ipc)
-elseif(BUILD_TEST STREQUAL "gamepad")
-    add_executable(test-gamepad-endpoint test/test_gamepad_endpoint.cpp)
-    target_link_libraries(test-gamepad-endpoint ipc)
-    add_executable(e2e-gamepad-writer test/e2e_gamepad_writer.cpp)
-    target_link_libraries(e2e-gamepad-writer ipc)
-elseif(BUILD_TEST STREQUAL "mqtt")
-    add_executable(test-mqtt test/test_mqtt.cpp)
-    target_link_libraries(test-mqtt
-        signaling
-    )
-elseif(BUILD_TEST STREQUAL "delivery")
-    add_executable(test-delivery-inbox test/test_delivery_inbox.cpp)
-    target_link_libraries(test-delivery-inbox rtc)
-elseif(BUILD_TEST STREQUAL "openh264")
-    add_executable(test-openh264 test/test_openh264.cpp)
-    target_link_libraries(test-openh264
-        ${WEBRTC_LIBRARY}
-    )
-elseif(BUILD_TEST STREQUAL "v4l2_capturer")
-    add_executable(test-v4l2-capturer test/test_v4l2_capturer.cpp)
-    target_link_libraries(test-v4l2-capturer
-        capturer
-        v4l2_codecs
-    )
-elseif(BUILD_TEST STREQUAL "rtsp_capturer")
-    add_executable(test-rtsp-capturer test/test_rtsp_capturer.cpp)
-    target_link_libraries(test-rtsp-capturer
-        capturer
-    )
-elseif(BUILD_TEST STREQUAL "v4l2_encoder")
-    add_executable(test-v4l2-encoder test/test_v4l2_encoder.cpp)
-    target_link_libraries(test-v4l2-encoder
-        capturer
-        v4l2_codecs
-    )
-elseif(BUILD_TEST STREQUAL "v4l2_decoder")
-    add_executable(test-v4l2-decoder test/test_v4l2_decoder.cpp)
-    target_link_libraries(test-v4l2-decoder
-        capturer
-        v4l2_codecs
-    )
-elseif(BUILD_TEST STREQUAL "v4l2_scaler")
-    add_executable(test-v4l2-scaler test/test_v4l2_scaler.cpp)
-    target_link_libraries(test-v4l2-scaler
-        capturer
-        v4l2_codecs
-    )
-elseif(BUILD_TEST STREQUAL "jetson_encoder")
-    add_executable(test-jetson-encoder test/test_jetson_encoder.cpp)
-    target_link_libraries(test-jetson-encoder
-        capturer
-        jetson_codecs
-    )
-elseif(BUILD_TEST STREQUAL "jetson_encoder_stop")
-    add_executable(test-jetson-encoder-stop test/test_jetson_encoder_stop.cpp)
-    target_link_libraries(test-jetson-encoder-stop
-        capturer
-        jetson_codecs
-    )
-elseif(BUILD_TEST STREQUAL "jetson_decoder_stop")
-    add_executable(test-jetson-decoder-stop test/test_jetson_decoder_stop.cpp)
-    target_link_libraries(test-jetson-decoder-stop
-        capturer
-        jetson_codecs
-    )
-elseif(BUILD_TEST STREQUAL "jetson_decoder")
-    add_executable(test-jetson-decoder test/test_jetson_decoder.cpp)
-    target_link_libraries(test-jetson-decoder
-        capturer
-        jetson_codecs
-    )
-elseif(BUILD_TEST STREQUAL "jetson_scaler")
-    add_executable(test-jetson-scaler test/test_jetson_scaler.cpp)
-    target_link_libraries(test-jetson-scaler
-        capturer
-        jetson_codecs
-    )
-elseif(BUILD_TEST STREQUAL "libargus")
-    add_executable(test-libargus test/test_libargus.cpp)
-    target_link_libraries(test-libargus
-        capturer
-    )
-elseif(BUILD_TEST STREQUAL "libcamera")
-    add_executable(test-libcamera test/test_libcamera.cpp)
-    target_link_libraries(test-libcamera
-        capturer
-    )
-else()
-    add_subdirectory(src)
-    add_executable(${PROJECT_NAME} src/main.cpp)
-    target_link_libraries(${PROJECT_NAME}
-        src
-    )
+add_subdirectory(src)
+add_executable(${PROJECT_NAME} src/main.cpp)
+target_link_libraries(${PROJECT_NAME}
+    src
+)
+
+if(BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(test)
 endif()

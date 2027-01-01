@@ -1,4 +1,3 @@
-// g++ -o record_example test_pulseaudio2.cpp `pkg-config --cflags --libs libpulse`
 #include <cstring>
 #include <iostream>
 #include <pulse/pulseaudio.h>

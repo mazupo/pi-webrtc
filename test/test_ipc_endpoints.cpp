@@ -1,7 +1,3 @@
-// Build and run:
-//   g++ -std=c++17 -I src -o /tmp/t test/test_ipc_endpoints.cpp src/ipc/ipc_endpoint.cpp \
-//       src/ipc/endpoint_registry.cpp src/ipc/unix_socket_server.cpp -lpthread && /tmp/t
-//
 // Covers what IpcChannel relies on when it demuxes Packet.ipc:
 //   1. an unserved endpoint name is refused, and never creates a socket
 //   2. the default endpoint is byte-for-byte passthrough, as its consumers still expect

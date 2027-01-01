@@ -1,7 +1,3 @@
-// Build and run:
-//   cmake -B build-test -DBUILD_TEST=gamepad && cmake --build build-test -t test-gamepad-endpoint
-//   ./build-test/test-gamepad-endpoint
-//
 // Covers the snapshots GamepadEndpoint writes. Timing checks sit well clear of their
 // thresholds, so scheduler jitter cannot flip them:
 //   1. a client that connects first gets `{"gamepad":null}`
