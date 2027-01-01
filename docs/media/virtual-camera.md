@@ -7,7 +7,7 @@ A virtual camera is a [V4L2 loopback](https://github.com/umlaeute/v4l2loopback) 
 The examples on this page run on a Raspberry Pi. They read the camera with Picamera2.
 
 > [!TIP]
-> On a Jetson, run object detection with NVIDIA DeepStream, and stream the result over RTSP. See [DeepStream with object detection](rtsp.md#deepstream-with-object-detection).
+> On a Jetson, pi-webrtc runs your model itself. See [Object Detection](../object-detection/README.md).
 
 ## 1. Install the packages
 

@@ -154,6 +154,8 @@ gst-launch-1.0 -q nvarguscamerasrc sensor-id=0 \
 
 ### DeepStream with object detection
 
+pi-webrtc can also [run your model itself](../object-detection/README.md).
+
 This pipeline runs NVIDIA's sample detector (cars, people, bicycles and road signs), and draws the boxes on the video:
 
 ```bash

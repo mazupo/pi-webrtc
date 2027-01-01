@@ -47,6 +47,16 @@ sudo apt install cmake build-essential nvidia-l4t-jetson-multimedia-api \
     libpulse-dev libasound2-dev libjpeg-dev
 ```
 
+### Object detection
+
+Only for [object detection](../object-detection/README.md) on a Jetson:
+
+```bash
+sudo apt install libnvinfer-headers-dev
+```
+
+For tracking, also install DeepStream 7.1.
+
 ## 3. Install protoc 33.0
 
 It must match the protobuf version inside libwebrtc:

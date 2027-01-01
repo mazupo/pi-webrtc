@@ -181,14 +181,7 @@ while someone watches one of them. See [SFU](../signaling/sfu.md) for a worked e
 
 ## Object Detection and Tracking
 
-On NVIDIA Jetson only.
-
-Detection reads the [sub-stream](#sub-stream), or the main stream if there is none. Give the sub-stream
-the same shape as the main stream, such as `640x360` for `1280x720`. In another shape, the model sees
-stretched objects.
-
-With [several cameras](../deployment/multi-camera.md), every camera is detected. Set `detect: false` on
-a camera to leave it out.
+Jetson only. See [Object Detection](../object-detection/README.md).
 
 | Option | Default | Description |
 |---|---|---|

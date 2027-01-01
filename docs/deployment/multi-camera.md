@@ -37,7 +37,7 @@ These keys only work in the list:
 | `alias` | `cam0`, `cam1`, ... | The camera name. Up to 32 letters, digits, `-` or `_`. It must be unique, and it cannot be `sessions`. |
 | `webrtc` | `true` | Stream this camera over WebRTC. |
 | `record` | `true` | Record this camera. |
-| `detect` | `true` | Detect objects on this camera, if there is a [`--detector-config`](../reference/configuration.md#object-detection-and-tracking). |
+| `detect` | `true` | [Detect objects](../object-detection/README.md) on this camera. |
 
 A camera can also set `camera`, `fps`, `width`, `height`, `rotation`, `v4l2-format`, `sub-width`, `sub-height`, `record-source`, `webrtc-source`, `detector-config`, `tracker-config` and the [image controls](../reference/configuration.md#image-controls) except `tuning-file`.
 
