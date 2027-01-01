@@ -48,6 +48,7 @@ class VideoRecorder : public Recorder<FrameBufferRef> {
     std::mutex encoder_mtx_;
     struct timeval base_time_;
     std::atomic<bool> base_time_initialized;
+    int64_t last_pts_ = -1;
     std::unique_ptr<FrameProcessor> encoder_;
 
     void InitializeEncoderCtx(AVCodecContext *&encoder) override;

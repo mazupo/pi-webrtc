@@ -1,5 +1,6 @@
 #include "recorder/video_recorder.h"
 
+#include <algorithm>
 #include <thread>
 
 #include "codecs/encoder_factory.h"
@@ -114,6 +115,7 @@ void VideoRecorder::OnEncoded(const void *start, uint32_t length, timeval timest
     if (!base_time_initialized) {
         base_time_ = timestamp;
         base_time_initialized = true;
+        last_pts_ = -1;
     }
 
     int64_t elapsed_usec = (int64_t)(timestamp.tv_sec - base_time_.tv_sec) * 1000000LL +
@@ -121,7 +123,9 @@ void VideoRecorder::OnEncoded(const void *start, uint32_t length, timeval timest
 
     AVRational usec_base = {1, 1000000};
 
-    pkt->pts = pkt->dts = av_rescale_q(elapsed_usec, usec_base, st->time_base);
+    // A file takes only one picture at a time, and later pictures need this one.
+    last_pts_ = std::max(av_rescale_q(elapsed_usec, usec_base, st->time_base), last_pts_ + 1);
+    pkt->pts = pkt->dts = last_pts_;
 
     OnPacketed(pkt);
 
