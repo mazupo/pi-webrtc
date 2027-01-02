@@ -420,6 +420,8 @@ void LibcameraCapturer::RequestComplete(libcamera::Request *request) {
 
     const bool traced = latency::Enabled();
     const int64_t callback_start_us = traced ? latency::NowUs() : 0;
+    // The one of a buffer is from after the ISP.
+    const auto sensor_time = request->metadata().get(libcamera::controls::SensorTimestamp);
 
     for (int n = 0; n < num_streams_; n++) {
         const int i = StreamAt(n);
@@ -433,7 +435,7 @@ void LibcameraCapturer::RequestComplete(libcamera::Request *request) {
         SyncBuffer(fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
         void *data = mapped_buffers_[fd].first;
         int length = mapped_buffers_[fd].second;
-        timeval tv = ToTimeval(buffer->metadata().timestamp);
+        timeval tv = ToTimeval(sensor_time.value_or(buffer->metadata().timestamp));
 
         auto frame_buffer = FrameBuffer::Create(width(i), height(i),
                                                 {.data = data,
@@ -441,7 +443,7 @@ void LibcameraCapturer::RequestComplete(libcamera::Request *request) {
                                                  .dma_fd = fd,
                                                  .format = format_,
                                                  .timestamp = tv});
-        if (traced && i == 0) {
+        if (traced && i == live_stream_idx_) {
             latency::RecordCapture(latency::SensorUs(tv), callback_start_us);
         }
 

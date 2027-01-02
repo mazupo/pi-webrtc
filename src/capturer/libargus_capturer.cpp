@@ -306,7 +306,7 @@ bool LibargusCapturer::CaptureStream(int stream_idx) {
             }
         }));
 
-    if (latency::Enabled() && stream_idx == 0) {
+    if (latency::Enabled() && stream_idx == live_stream_idx_) {
         latency::RecordCapture(latency::SensorUs(timestamp), latency::NowUs());
     }
 

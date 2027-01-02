@@ -31,10 +31,11 @@ constexpr int kSlotBits = 10;
 constexpr int kSlotCount = 1 << kSlotBits;
 
 const char *const kStageNames[] = {
-    "sensor->capture", "sensor->track_in", "sensor->onframe",  "sensor->encode_in",
-    "sensor->encoded", "sensor->sent",     "capture_cb_work",  "argus_copy",
-    "i420_scale",      "nvtransform",      "scaler_dwell",     "hw_decode_dwell",
-    "hw_encode_dwell", "encode_call",      "on_encoded_image", "capture_interval",
+    "sensor->capture",  "sensor->track_in", "sensor->onframe", "sensor->encode_in",
+    "sensor->encoded",  "sensor->sent",     "capture->sent",   "capture_cb_work",
+    "argus_copy",       "i420_scale",       "nvtransform",     "scaler_dwell",
+    "hw_decode_dwell",  "hw_encode_dwell",  "encode_call",     "on_encoded_image",
+    "capture_interval",
 };
 static_assert(sizeof(kStageNames) / sizeof(kStageNames[0]) ==
                   static_cast<size_t>(Stage::kStageCount),
@@ -104,6 +105,7 @@ Histogram g_histograms[static_cast<int>(Stage::kStageCount)];
 std::atomic<uint64_t> g_counters[static_cast<int>(Counter::kCounterCount)];
 SideTable g_capture_table; // keyed on VideoFrame::timestamp_us()
 SideTable g_encode_table;  // keyed on the RTP timestamp
+SideTable g_arrival_table; // keyed on the sensor timestamp, holds when the frame arrived
 
 std::atomic<int64_t> g_last_sensor_us{0};
 std::atomic<uint32_t> g_capture_seq{0};
@@ -135,9 +137,9 @@ int64_t BootUs() {
     return static_cast<int64_t>(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
 }
 
-// Decides once whether the capturer's clock matches NowUs(). A libcamera buffer timestamp is
-// CLOCK_BOOTTIME on some kernels, which on a machine that has suspended reads seconds ahead of
-// CLOCK_MONOTONIC and would make every stage look negative.
+// Decides once whether the capturer's clock matches NowUs(). libcamera uses CLOCK_BOOTTIME, which
+// on a machine that has suspended reads seconds ahead of CLOCK_MONOTONIC and would make every stage
+// look negative.
 void CalibrateClock(int64_t sensor_us) {
     const int64_t mono_now = NowUs();
     const int64_t boot_now = BootUs();
@@ -338,10 +340,18 @@ void RecordCapture(int64_t sensor_us, int64_t now_us) {
     }
 
     Record(Stage::kSensorToCapture, now_us - sensor_us);
+    g_arrival_table.Mark(sensor_us, now_us, 0);
 
     const int64_t previous = g_last_sensor_us.exchange(sensor_us, std::memory_order_relaxed);
     if (previous != 0) {
         Record(Stage::kCaptureInterval, sensor_us - previous);
+    }
+}
+
+void RecordSent(int64_t sensor_us, int64_t now_us) {
+    Record(Stage::kSensorToSent, now_us - sensor_us);
+    if (const int64_t arrived_us = g_arrival_table.Lookup(sensor_us).sensor_us) {
+        Record(Stage::kCaptureToSent, now_us - arrived_us);
     }
 }
 
