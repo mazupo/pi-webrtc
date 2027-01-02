@@ -92,6 +92,7 @@ If the delay is higher than you expect, see [Performance](../deployment/performa
 ## Next steps
 
 - [Watch from anywhere with MQTT](../signaling/mqtt.md)
+- [Detect objects with your own model](../object-detection/README.md)
 - [Stream from DeepStream or GStreamer over RTSP](../media/rtsp.md)
 - [Start pi-webrtc when the Jetson boots](../deployment/run-as-service.md)
 - [Learn more about cameras](../media/README.md)

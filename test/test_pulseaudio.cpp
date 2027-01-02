@@ -1,4 +1,3 @@
-// g++ -o pulseaudio-capture pulseaudio-capture.cpp -lpulse-simple -lpulse
 #include <cmath>
 #include <cstring>
 #include <iostream>

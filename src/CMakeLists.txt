@@ -12,6 +12,8 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     rtc
     track
     recorder
+    detector
+    overlay
     codecs
     jpeg_codecs
     ipc

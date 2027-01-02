@@ -23,6 +23,7 @@ A single binary that streams a camera from a Raspberry Pi or Jetson to a browser
 - **Remote control** — commands and telemetry over WebRTC DataChannels.
 - **Hardware acceleration** — H.264/AV1 on supported devices.
 - **RTSP input** — add WebRTC and DataChannels to an existing IP camera.
+- **Object detection** — run [your own model](./docs/object-detection/README.md) on a Jetson.
 - **Multiple cameras** — stream and record [several cameras](./docs/deployment/multi-camera.md) in one process.
 
 ## Signaling

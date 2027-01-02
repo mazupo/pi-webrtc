@@ -17,14 +17,17 @@ extern "C" {
 #include "capturer/audio_capturer.h"
 #include "capturer/video_capturer.h"
 #include "recorder/audio_recorder.h"
+#include "recorder/detection_recorder.h"
 #include "recorder/recorder_config.h"
 #include "recorder/video_recorder.h"
+#include "tracker/object_detection.h"
 
 class RecorderManager {
   public:
-    // Null if the recording folder cannot be created.
+    // Null if the folder cannot be created. `detection` may be null.
     static std::unique_ptr<RecorderManager> Create(std::shared_ptr<VideoCapturer> video_src,
                                                    std::shared_ptr<AudioCapturer> audio_src,
+                                                   std::shared_ptr<ObjectDetection> detection,
                                                    RecorderConfig config, bool auto_start = true);
     RecorderManager(RecorderConfig config);
     ~RecorderManager();
@@ -42,6 +45,7 @@ class RecorderManager {
     std::string record_path;
     AVFormatContext *fmt_ctx;
     std::atomic<bool> is_recording_;
+    std::unique_ptr<DetectionRecorder> detection_recorder;
     std::unique_ptr<VideoRecorder> video_recorder;
     std::unique_ptr<AudioRecorder> audio_recorder;
 
@@ -73,6 +77,7 @@ class RecorderManager {
     std::optional<int64_t> due_frame_us_; // a frame that reached next_file_due_us_
     std::thread rotation_thread_;
 
+    Subscription detection_subscription_;
     Subscription audio_subscription_;
     Subscription video_subscription_;
 

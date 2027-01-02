@@ -47,6 +47,8 @@ Files are sorted into folders by date and hour, and named after the time they st
 
 Every MP4 file has a `.jpg` preview from the same video. Clients use it to draw a thumbnail grid quickly.
 
+With [object detection](../object-detection/README.md#results-in-the-recordings), a subtitle track holds the results.
+
 - `--file-duration` sets the length of each video file: 60 seconds by default. In `snapshot` mode, it is the time between snapshots.
 - `--jpeg-quality` sets the quality of snapshots and thumbnails.
 

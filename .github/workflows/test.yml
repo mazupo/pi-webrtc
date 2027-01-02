@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "test/**"
+      - "external/**"
+      - "proto/**"
+      - "CMakeLists.txt"
+      - ".github/workflows/*-build.yml"
+      - ".github/workflows/test.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "test/**"
+      - "external/**"
+      - "proto/**"
+      - "CMakeLists.txt"
+      - ".github/workflows/*-build.yml"
+      - ".github/workflows/test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rpi:
+    uses: ./.github/workflows/rpi-build.yml
+    with:
+      test: true
+
+  jetson:
+    uses: ./.github/workflows/jetson-build.yml
+    with:
+      test: true

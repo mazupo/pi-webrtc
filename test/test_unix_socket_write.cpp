@@ -1,7 +1,3 @@
-// Build and run:
-//   g++ -std=c++17 -I src -o /tmp/t test/test_unix_socket_write.cpp src/ipc/unix_socket_server.cpp
-//   -lpthread && /tmp/t
-
 // Regression test for the UnixSocketServer write paths.
 //
 //   1. framing survives a long run of length-prefixed messages

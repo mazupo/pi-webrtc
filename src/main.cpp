@@ -37,8 +37,8 @@ void Run(const AppConfig &args) {
         auto config = camera.args.recorder;
         config.rotated_paths = record_paths;
         if (background) {
-            if (auto recorder =
-                    RecorderManager::Create(camera.capturer, conductor->AudioSource(), config)) {
+            if (auto recorder = RecorderManager::Create(camera.capturer, conductor->AudioSource(),
+                                                        camera.detection, config)) {
                 bg_recorder_mgrs.push_back(std::move(recorder));
             }
         }
@@ -47,8 +47,8 @@ void Run(const AppConfig &args) {
         if (ondemand && !ondemand_recorder_mgr) {
             config.path = camera.args.record_ondemand_path;
             config.rotated_paths = ondemand_paths;
-            ondemand_recorder_mgr =
-                RecorderManager::Create(camera.capturer, conductor->AudioSource(), config, false);
+            ondemand_recorder_mgr = RecorderManager::Create(
+                camera.capturer, conductor->AudioSource(), camera.detection, config, false);
             conductor->SetOnDemandRecorder(ondemand_recorder_mgr);
         }
     }

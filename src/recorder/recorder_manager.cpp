@@ -85,6 +85,7 @@ const char *PREVIEW_IMAGE_EXTENSION = ".jpg";
 
 std::unique_ptr<RecorderManager> RecorderManager::Create(std::shared_ptr<VideoCapturer> video_src,
                                                          std::shared_ptr<AudioCapturer> audio_src,
+                                                         std::shared_ptr<ObjectDetection> detection,
                                                          RecorderConfig config, bool auto_start) {
     if (!media_files::CreateFolder(config.path)) {
         return nullptr;
@@ -95,6 +96,16 @@ std::unique_ptr<RecorderManager> RecorderManager::Create(std::shared_ptr<VideoCa
     // An auto-start recorder opens its first file at the first frame.
     instance->next_file_due_us_ = auto_start ? 0 : kNoFileDue;
 
+    if (detection && config.type != RecordType::Snapshot) {
+        instance->detection_recorder =
+            std::make_unique<DetectionRecorder>([manager = instance.get()](AVPacket *pkt) {
+                manager->WriteIntoFile(pkt);
+            });
+        instance->detection_subscription_ = detection->Subscribe(
+            [recorder = instance->detection_recorder.get()](const DetectionResults &results) {
+                recorder->OnResults(results);
+            });
+    }
     if (video_src) {
         instance->video_src_ = video_src;
         instance->SubscribeVideoSource();
@@ -188,7 +199,13 @@ void RecorderManager::CreateVideoRecorder() {
                                            video_src_->height(config.stream_idx), video_src_->fps(),
                                            config.hw_accel);
     video_recorder->OnPacketed([this](AVPacket *pkt) {
+        const int64_t elapsed_us =
+            av_rescale_q(pkt->pts, video_recorder->time_base(), {1, 1000000});
         this->WriteIntoFile(pkt);
+        if (detection_recorder) {
+            const int64_t start_us = ToMicroseconds(video_recorder->start_time());
+            detection_recorder->OnVideo(start_us, start_us + elapsed_us);
+        }
     });
 }
 
@@ -340,6 +357,9 @@ void RecorderManager::OpenFile() {
         if (audio_recorder) {
             audio_recorder->AddStream(fmt_ctx);
         }
+        if (detection_recorder) {
+            detection_recorder->AddStream(fmt_ctx);
+        }
 
         header_written_ = false;
 
@@ -352,6 +372,9 @@ void RecorderManager::OpenFile() {
     if (audio_recorder) {
         audio_recorder->Start();
     }
+    if (detection_recorder) {
+        detection_recorder->Start();
+    }
 
     if (config.type != RecordType::Video) {
         auto image_path = ReplaceExtension(current_filepath_, PREVIEW_IMAGE_EXTENSION);
@@ -362,6 +385,10 @@ void RecorderManager::OpenFile() {
 }
 
 void RecorderManager::CloseCurrentFile() {
+    // First, as it still writes.
+    if (detection_recorder) {
+        detection_recorder->Stop();
+    }
     is_recording_ = false;
 
     if (video_recorder) {
@@ -402,6 +429,7 @@ void RecorderManager::Stop() {
 
 RecorderManager::~RecorderManager() {
     printf("~RecorderManager\n");
+    detection_subscription_.reset();
     video_subscription_.reset();
     audio_subscription_.reset();
     // Join the rotation thread first, so it cannot open a file after Stop().

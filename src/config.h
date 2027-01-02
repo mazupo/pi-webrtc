@@ -26,6 +26,7 @@ struct CameraConfig {
     std::string alias = ""; // empty without the list
     bool enable_webrtc = true;
     bool enable_record = true;
+    bool enable_detect = true;
 
     // video input
     CameraSource camera_source = CameraSource::LibCamera;
@@ -50,6 +51,10 @@ struct CameraConfig {
     std::string lens_position_ = "";
 
     std::string record_ondemand_path = "";
+
+    // object detection and tracking
+    std::string detector_config_path = "";
+    std::string tracker_config_path = "";
 
     // video sender, in kbps; 0 leaves WebRTC's own default in place
     int min_bitrate = 0;

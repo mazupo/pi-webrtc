@@ -40,17 +40,21 @@ void Answer::Send(const protocol::Response &response) const {
     channel_->Send(pkt, asker_);
 }
 
-void Answer::Send(const protocol::QueryFileResponse &response) const {
-    if (!HasChannel()) {
+void Answer::Send(const protocol::QueryFileResponse &response) const { SendBody(response); }
+
+void Answer::Send(const protocol::DetectionsResponse &response) const { SendBody(response); }
+
+void Answer::SendBody(const google::protobuf::MessageLite &body) const {
+    if (!HasChannel() || IsBusy()) {
         return;
     }
-    std::string body;
-    if (!response.SerializeToString(&body)) {
-        ERROR_PRINT("Failed to serialize QueryFileResponse");
+    std::string bytes;
+    if (!body.SerializeToString(&bytes)) {
+        ERROR_PRINT("Failed to serialize the answer to request %s", request_id_.c_str());
         return;
     }
     channel_->SendStream(request_id_, "application/x-protobuf",
-                         reinterpret_cast<const uint8_t *>(body.data()), body.size(), asker_);
+                         reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size(), asker_);
 }
 
 void Answer::Send(libjpeg_encoder::JpegBuffer image) const {

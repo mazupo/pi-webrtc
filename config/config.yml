@@ -22,6 +22,12 @@ height: 1080
 #     height: 720
 #     fps: 30
 
+# ── Object detection (Jetson) ───────────────────────────────────────────────
+# Leave out a camera with `detect: false` in the list above.
+#
+# detector-config: /path/to/model.yml
+# tracker-config: config/tracker_NvDCF.yml
+
 # ── Hardware / encoding ──────────────────────────────────────────────────────
 hw-accel: true # Set to false if using Raspberry Pi 5 (Not hardware encoding capable)
 no-adaptive: false

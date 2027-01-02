@@ -18,10 +18,12 @@
 #include "rtc/peer_factory.h"
 #include "rtc/rtc_peer.h"
 #include "track/scale_track_source.h"
+#include "tracker/object_detection.h"
 
 struct CameraInstance {
     CameraConfig args;
     std::shared_ptr<VideoCapturer> capturer;
+    std::shared_ptr<ObjectDetection> detection; // may be null
     webrtc::scoped_refptr<webrtc::VideoTrackInterface> video_track;
 };
 
@@ -45,6 +47,7 @@ class Conductor : public PeerFactory {
 
     void InitializePeerConnectionFactory();
     void InitializeTracks();
+    void InitializeDetection(CameraInstance &camera);
     void InitializeEndpointRegistry();
     void InitializeRequestHandler();
     void InitializeDataChannels(webrtc::scoped_refptr<RtcPeer> peer);

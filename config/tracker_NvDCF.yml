@@ -1,0 +1,33 @@
+# Needs no extra model. Other settings keep the DeepStream defaults.
+
+TargetManagement:
+  maxTargetsPerStream: 30     # objects tracked at the same time
+  enableBboxUnClipping: 1
+  minTrackerConfidence: 0.3
+  probationAge: 2             # frames before a new object counts
+  maxShadowTrackingAge: 60    # frames to remember an object that is out of sight
+  earlyTerminationAge: 1
+
+DataAssociator:
+  minMatchingScore4Overall: 0.3
+  minMatchingScore4SizeSimilarity: 0.2
+  minMatchingScore4Iou: 0.4
+  minMatchingScore4VisualSimilarity: 0.2
+  matchingScoreWeight4VisualSimilarity: 0.4
+  matchingScoreWeight4SizeSimilarity: 0.3
+  matchingScoreWeight4Iou: 0.3
+  tentativeDetectorConfidence: 0.1
+  minMatchingScore4TentativeIou: 0.3
+
+StateEstimator:
+  stateEstimatorType: 1       # simple Kalman filter
+  processNoiseVar4Size: 1.5
+  measurementNoiseVar4Detector: 2.0
+  measurementNoiseVar4Tracker: 10.0
+
+VisualTracker:
+  visualTrackerType: 1        # NvDCF
+  useHog: 1
+  featureImgSizeLevel: 3
+  featureFocusOffsetFactor_y: -0.2
+  filterLr: 0.05

@@ -1,7 +1,7 @@
 // Device half of the end-to-end check: serves the gamepad socket through pi-webrtc's own
 // GamepadEndpoint and feeds it the InputReports it is given, as IpcChannel does after it
-// demuxes a Packet.ipc. Built with -DBUILD_TEST=gamepad.
-// Usage: e2e-gamepad-writer <socket-path> <payload-hex>...
+// demuxes a Packet.ipc.
+// Usage: e2e_gamepad_writer <socket-path> <payload-hex>...
 #include "ipc/gamepad_endpoint.h"
 
 #include <chrono>

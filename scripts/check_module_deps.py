@@ -12,7 +12,9 @@ LAYERS = [
     ["root"],  # main, parser, config.h: the composition layer
     ["signaling"],
     ["recorder", "rtc", "track"],
-    ["capturer", "ipc", "player"],
+    ["overlay"],
+    ["tracker"],
+    ["capturer", "detector", "ipc", "player"],
     ["codecs"],
     ["v4l2"],
     ["common"],

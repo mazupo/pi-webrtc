@@ -9,6 +9,7 @@
 #include <string>
 
 #include "capturer/capture_config.h"
+#include "codecs/frame_processor.h"
 #include "common/drop_counter.h"
 #include "common/frame_buffer.h"
 #include "common/stoppable_wait.h"
@@ -28,6 +29,8 @@ class VideoCapturer {
     // Null before the first frame.
     webrtc::scoped_refptr<webrtc::I420BufferInterface> GetI420Frame(int stream_idx = 0);
     Subscription Subscribe(Subject<FrameBufferRef>::Callback callback, int stream_idx = 0);
+    // Copies the frames in CPU memory into DMA buffers, for a model on the GPU.
+    void UseDmaBuffers() { use_dma_buffers_ = true; }
 
     virtual bool SetControls(int key, double value) { return false; };
 
@@ -73,9 +76,16 @@ class VideoCapturer {
         std::mutex mutex;         // guards latest
         FrameBufferRef latest;
         Subject<FrameBufferRef> subject;
+        int upload_width = 0;
+        int upload_height = 0;
+        std::unique_ptr<FrameProcessor> uploader; // must be last
+
+        void Publish(const FrameBufferRef &frame);
+        void Upload(const FrameBufferRef &frame);
     };
 
     std::array<Stream, kMaxStreams> streams_;
+    std::atomic<bool> use_dma_buffers_ = false;
     std::chrono::seconds retry_interval_;
     DropCounter failed_opens_;
     std::unique_ptr<Worker> worker_;

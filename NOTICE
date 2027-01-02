@@ -42,6 +42,12 @@ libmosquitto and yaml-cpp) are not distributed with pi-webrtc.
      NvNativeBuffer and the Argus API headers
    - Source: /usr/src/jetson_multimedia_api (JetPack)
 
+7. NVIDIA CUDA Runtime (static link, libcudart_static.a; Jetson builds only)
+   - License: NVIDIA CUDA Toolkit End User License Agreement. The Apache-2.0
+     license of pi-webrtc does not cover it.
+   - Copyright (c) NVIDIA CORPORATION & AFFILIATES
+   - https://docs.nvidia.com/cuda/eula/index.html
+
 ------------------------------------------------------------------------------
 License texts
 ------------------------------------------------------------------------------

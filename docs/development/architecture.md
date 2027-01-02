@@ -28,6 +28,10 @@ graph LR
         MP4[(MP4 + JPEG)]
     end
 
+    subgraph Detection [Object detection, Jetson]
+        DET[Model<br/>and tracker]
+    end
+
     subgraph Signaling
         SIG[MQTT / WHEP / SFU]
     end
@@ -41,6 +45,10 @@ graph LR
     MIC --> PEER
     MIC --> REC
     TRACK --> ENC --> PEER
+    MAIN -.-> DET
+    SUB -.-> DET
+    DET -.->|boxes| TRACK
+    DET -.->|results| REC
     REC --> RENC --> MP4
     SIG <--> PEER
     PEER <--> CLIENT[Clients]
@@ -82,6 +90,14 @@ codecs factory picks for the platform — the hardware one with `--hw-accel` whe
 it, OpenH264 otherwise. Audio is encoded to AAC by `AudioRecorder` and muxed into the same MP4.
 
 See [Recording](../recording/README.md).
+
+## Object detection
+
+On a Jetson, `ObjectDetection` runs one model per camera on its own thread: `JetsonDetector` with
+TensorRT, then `NvMotTracker` with DeepStream. Both libraries are opened at run time. `BoxPainter`
+draws on a copy of the live frame, and `DetectionRecorder` writes the subtitle track.
+
+See [Object Detection](../object-detection/README.md).
 
 ## Signaling
 

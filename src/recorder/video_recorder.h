@@ -26,6 +26,9 @@ class VideoRecorder : public Recorder<FrameBufferRef> {
     VideoRecorder(int width, int height, int fps, bool use_hw);
     void OnBuffer(FrameBufferRef buffer) override;
     void OnStart() override final;
+    void OnStop() override final;
+    // Only in OnPacketed().
+    timeval start_time() const { return base_time_; }
 
   protected:
     bool ConsumeBuffer() override;

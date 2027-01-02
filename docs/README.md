@@ -10,6 +10,7 @@ pi-webrtc streams a camera from a Raspberry Pi or an NVIDIA Jetson to a browser 
 | Use an IP camera or an RTSP stream | [RTSP cameras](media/rtsp.md) |
 | Watch from outside my home network | [MQTT](signaling/mqtt.md) |
 | Let many people watch at the same time | [SFU](signaling/sfu.md) |
+| Detect objects on a Jetson | [Object Detection](object-detection/README.md) |
 | Look up a command-line option | [Configuration](reference/configuration.md) |
 
 ## Sections
@@ -18,6 +19,7 @@ pi-webrtc streams a camera from a Raspberry Pi or an NVIDIA Jetson to a browser 
 - [Video & Audio](media/README.md): camera types, RTSP input, encoding, and two-way audio.
 - [Signaling](signaling/README.md): how viewers connect, with WHEP, MQTT, SFU and TURN.
 - [Recording](recording/README.md): save video and snapshots on the device.
+- [Object Detection](object-detection/README.md): run your own model on a Jetson.
 - [Integrations](integrations/README.md): send data both ways, gamepads, Home Assistant and ROS.
 - [Deployment](deployment/README.md): start on boot, run several cameras, and tune performance.
 - [Reference](reference/README.md): every option and the DataChannel protocol.

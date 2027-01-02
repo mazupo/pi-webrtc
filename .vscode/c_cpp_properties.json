@@ -7,6 +7,7 @@
                 "${workspaceFolder}/src",
                 "/usr/include",
                 "/usr/local/include",
+                "/usr/include/aarch64-linux-gnu",
                 "/usr/local/cuda/include",
                 "/usr/include/libcamera",
                 "/usr/local/include/webrtc",
@@ -15,6 +16,7 @@
                 "/usr/local/include/webrtc/third_party/protobuf/src",
                 "/usr/local/include/webrtc/third_party/boringssl/src/include",
                 "/usr/include/boost/program_options",
+                "/opt/nvidia/deepstream/deepstream/sources/includes",
                 "/usr/src/jetson_multimedia_api/include",
                 "/usr/src/jetson_multimedia_api/samples/common/classes",
                 "/usr/src/jetson_multimedia_api/argus/samples/utils"
@@ -23,7 +25,9 @@
                 "WEBRTC_POSIX",
                 "WEBRTC_LINUX",
                 "JETSON_PLATFORM",
-                "USE_JETSON_HW_ENCODER"
+                "USE_JETSON_HW_ENCODER",
+                "USE_LIBARGUS_CAPTURE",
+                "USE_TENSORRT"
             ],
             "compilerPath": "/usr/bin/clang",
             "cStandard": "c17",

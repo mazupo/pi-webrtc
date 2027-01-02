@@ -179,6 +179,15 @@ while someone watches one of them. See [SFU](../signaling/sfu.md) for a worked e
 | `--sfu-url` | | The server's API URL, e.g. `https://api.mazupo.com/sfu`. Before each connection, the device gets an access token from `POST <sfu-url>/token`. **Required** with `--use-sfu`. |
 | `--sfu-key` | | The device's key from Mazupo Cloud. **Required** with `--sfu-url`. |
 
+## Object Detection and Tracking
+
+Jetson only. See [Object Detection](../object-detection/README.md).
+
+| Option | Default | Description |
+|---|---|---|
+| `--detector-config` | | YAML file of your model. Empty = off. |
+| `--tracker-config` | | YAML file of the tracker, such as `config/tracker_NvDCF.yml`. Needs DeepStream 7.1. Empty = off. |
+
 ## Config File
 
 `--config` points at a YAML file. Every long-form option is accepted as a key, without the

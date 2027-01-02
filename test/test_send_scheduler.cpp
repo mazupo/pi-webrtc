@@ -1,7 +1,3 @@
-// Build and run:
-//   g++ -std=c++17 -I src -o /tmp/t test/test_send_scheduler.cpp \
-//       src/rtc/datachannel/send_scheduler.cpp -lpthread && /tmp/t
-//
 // The fake channels report sent bytes the way libwebrtc does.
 
 #include "rtc/datachannel/send_scheduler.h"

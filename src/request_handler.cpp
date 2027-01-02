@@ -9,6 +9,7 @@
 #include "common/logging.h"
 #include "recorder/media_files.h"
 #include "recorder/recorder_manager.h"
+#include "tracker/object_detection.h"
 
 namespace {
 
@@ -28,21 +29,49 @@ std::string MimeType(const std::string &path) {
     return "application/octet-stream";
 }
 
+void FillDetections(const ObjectDetection &detection, protocol::CameraDetections &found) {
+    found.set_running(detection.running());
+    found.set_overlay(detection.overlay());
+    found.set_failed(detection.failed());
+    const auto results = detection.GetLatestResults();
+    if (!results) {
+        return;
+    }
+    const auto age = std::chrono::steady_clock::now() - results->came_at;
+    found.set_age_ms(std::chrono::duration_cast<std::chrono::milliseconds>(age).count());
+    for (const auto &box : results->boxes) {
+        auto *object = found.add_objects();
+        object->set_class_id(box.class_id);
+        object->set_label(box.label);
+        object->set_confidence(box.confidence);
+        object->set_x(box.x / results->src_width);
+        object->set_y(box.y / results->src_height);
+        object->set_width(box.w / results->src_width);
+        object->set_height(box.h / results->src_height);
+        if (box.track_id >= 0) {
+            object->set_track_id(box.track_id);
+        }
+    }
+}
+
 } // namespace
 
-std::unique_ptr<RequestHandler> RequestHandler::Create(std::shared_ptr<VideoCapturer> camera,
-                                                       int stream_idx,
-                                                       std::vector<std::string> record_paths,
-                                                       std::vector<std::string> ondemand_paths) {
-    return std::make_unique<RequestHandler>(std::move(camera), stream_idx, std::move(record_paths),
-                                            std::move(ondemand_paths));
+std::unique_ptr<RequestHandler>
+RequestHandler::Create(std::shared_ptr<VideoCapturer> camera, int stream_idx,
+                       std::map<std::string, std::shared_ptr<ObjectDetection>> detections,
+                       std::vector<std::string> record_paths,
+                       std::vector<std::string> ondemand_paths) {
+    return std::make_unique<RequestHandler>(std::move(camera), stream_idx, std::move(detections),
+                                            std::move(record_paths), std::move(ondemand_paths));
 }
 
 RequestHandler::RequestHandler(std::shared_ptr<VideoCapturer> camera, int stream_idx,
+                               std::map<std::string, std::shared_ptr<ObjectDetection>> detections,
                                std::vector<std::string> record_paths,
                                std::vector<std::string> ondemand_paths)
     : camera_(std::move(camera)),
       stream_idx_(stream_idx),
+      detections_(std::move(detections)),
       record_paths_(std::move(record_paths)),
       ondemand_paths_(std::move(ondemand_paths)),
       thread_(webrtc::Thread::Create()) {
@@ -94,6 +123,10 @@ void RequestHandler::HandleRequest(const protocol::Request &request, const Answe
             return StartRecording(answer);
         case protocol::Request::kStopRecording:
             return StopRecording(answer);
+        case protocol::Request::kSetDetection:
+            return SetDetection(request.set_detection(), answer);
+        case protocol::Request::kGetDetections:
+            return GetDetections(request.get_detections().camera(), answer);
         default:
             ERROR_PRINT("Unknown request payload case %d",
                         static_cast<int>(request.payload_case()));
@@ -264,4 +297,40 @@ void RequestHandler::StopRecording(const Answer &answer) {
     recording->set_is_recording(false);
     recording->set_filepath(filepath);
     answer.Send(resp);
+}
+
+void RequestHandler::SetDetection(const protocol::SetDetectionRequest &request,
+                                  const Answer &answer) {
+    for (const auto &[camera, detection] : detections_) {
+        if (!request.camera().empty() && request.camera() != camera) {
+            continue;
+        }
+        if (request.has_running()) {
+            detection->SetRunning(request.running());
+        }
+        if (request.has_overlay()) {
+            detection->SetOverlay(request.overlay());
+        }
+        INFO_PRINT("Object detection on %s: %s, boxes %s",
+                   camera.empty() ? "the camera" : camera.c_str(),
+                   detection->running() ? "on" : "off", detection->overlay() ? "on" : "off");
+    }
+    GetDetections(request.camera(), answer);
+}
+
+// Empty = all cameras.
+void RequestHandler::GetDetections(const std::string &camera, const Answer &answer) {
+    protocol::DetectionsResponse response;
+    for (const auto &[alias, detection] : detections_) {
+        if (camera.empty() || camera == alias) {
+            auto *found = response.add_cameras();
+            found->set_camera(alias);
+            FillDetections(*detection, *found);
+        }
+    }
+    if (response.cameras().empty()) {
+        answer.Fail("no detection");
+        return;
+    }
+    answer.Send(response);
 }
