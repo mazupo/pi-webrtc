@@ -22,6 +22,7 @@ enum class Stage : int {
     kSensorToEncodeIn,    // -> VideoEncoder::Encode() entry, i.e. after the encoder queue wait
     kSensorToEncoded,     // -> the encoded frame comes back out of the encoder
     kSensorToSent,        // -> OnEncodedImage() returned, i.e. packetized and handed to the pacer
+    kCaptureToSent,       // the same without the camera: what this program takes
 
     kCaptureCallback, // libcamera RequestComplete entry -> queueRequest (buffer starvation window)
     kArgusCopy,       // IImageNativeBuffer::copyToNvBuffer
@@ -67,7 +68,7 @@ void Stop();
 int64_t NowUs();
 
 // Converts a capturer's hardware timestamp into the NowUs() domain. The first call calibrates
-// against CLOCK_BOOTTIME, since libcamera reports CLOCK_BOOTTIME on some kernels.
+// against CLOCK_BOOTTIME, which libcamera uses.
 int64_t SensorUs(timeval tv);
 
 void Record(Stage stage, int64_t duration_us);
@@ -76,6 +77,8 @@ inline void RecordSince(Stage stage, int64_t start_us) { Record(stage, NowUs() -
 // Records kSensorToCapture, kCaptureInterval and the captured-frame count in one call, so a
 // capturer needs no state of its own to report the frame interval.
 void RecordCapture(int64_t sensor_us, int64_t now_us);
+// Records kSensorToSent and kCaptureToSent.
+void RecordSent(int64_t sensor_us, int64_t now_us);
 
 void Count(Counter counter, uint64_t n = 1);
 

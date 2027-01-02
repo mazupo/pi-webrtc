@@ -10,6 +10,14 @@ Measure where the delay comes from, and make the device faster.
 ./pi-webrtc ... --latency-trace --latency-trace-interval=5
 ```
 
+| Line | What takes this time |
+|---|---|
+| `sensor->capture` | The camera: it reads the sensor and processes the picture |
+| `capture->sent` | pi-webrtc: it scales, encodes and packs the frame |
+| `sensor->sent` | Both |
+
+RTSP has no sensor time, so its time starts when a packet arrives.
+
 ## General tips
 
 - Use `--hw-accel`. pi-webrtc then uses the hardware decoder, scaler and encoder when the board has them, and moves frames without copies.

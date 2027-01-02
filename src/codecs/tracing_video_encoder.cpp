@@ -39,7 +39,7 @@ class TracingEncodedImageCallback : public webrtc::EncodedImageCallback {
         const int64_t sent_us = latency::NowUs();
         latency::Record(latency::Stage::kOnEncodedImage, sent_us - encoded_us);
         if (sensor_us != 0) {
-            latency::Record(latency::Stage::kSensorToSent, sent_us - sensor_us);
+            latency::RecordSent(sensor_us, sent_us);
         }
         latency::Count(latency::Counter::kFramesEncoded);
 
