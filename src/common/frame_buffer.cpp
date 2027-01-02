@@ -37,7 +37,6 @@ FrameBuffer::FrameBuffer(int width, int height, FrameInfo info)
 webrtc::scoped_refptr<webrtc::I420BufferInterface> FrameBuffer::ToI420() {
     webrtc::scoped_refptr<webrtc::I420Buffer> i420_buffer(
         webrtc::I420Buffer::Create(width_, height_));
-    i420_buffer->InitializeData();
 
     const uint8_t *src = static_cast<const uint8_t *>(Data());
 
@@ -64,6 +63,7 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> FrameBuffer::ToI420() {
                               i420_buffer->MutableDataV(), i420_buffer->StrideV(), 0, 0, width_,
                               height_, width_, height_, libyuv::kRotate0, info_.format) != 0) {
         ERROR_PRINT("libyuv ConvertToI420 Failed");
+        i420_buffer->InitializeData();
     }
 
     return i420_buffer;
