@@ -131,8 +131,9 @@ void Conductor::InitializeTracks() {
     for (const auto &camera_args : args.cameras) {
         CameraInstance camera{camera_args, CreateCapturer(camera_args)};
         if (camera_args.enable_webrtc) {
-            auto source = ScaleTrackSource::Create(camera.capturer, camera_args.live_stream_idx,
-                                                   args.encoder.no_adaptive, args.hw_accel);
+            auto source =
+                ScaleTrackSource::Create(camera.capturer, camera_args.video.live_stream_idx,
+                                         args.encoder.no_adaptive, args.hw_accel);
             const std::string label =
                 camera_args.alias.empty() ? "video_track" : "video_track_" + camera_args.alias;
             camera.video_track = peer_connection_factory_->CreateVideoTrack(source, label);
@@ -329,7 +330,7 @@ void Conductor::InitializeRequestHandler() {
         }
     }
     const auto &first = camera_instances_.front();
-    request_handler_ = RequestHandler::Create(first.capturer, first.args.live_stream_idx,
+    request_handler_ = RequestHandler::Create(first.capturer, first.args.video.live_stream_idx,
                                               record_paths, ondemand_paths);
 }
 

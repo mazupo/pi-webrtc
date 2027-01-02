@@ -42,6 +42,7 @@ struct VideoCaptureConfig {
     int num_streams = 1;
     int sub_width = 0;
     int sub_height = 0;
+    int live_stream_idx = 0; // from --webrtc-source; 0: main stream, 1: sub stream
     bool hw_accel = false;
     CameraControls controls;
 };

@@ -4,17 +4,20 @@
 #include <cmath>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <tuple>
+
+#include <Argus/EGLImage.h>
+#include <EGL/egl.h>
 
 #include "common/latency_tracer.h"
 #include "common/logging.h"
 
 namespace {
 
-constexpr uint64_t kAcquireBufferTimeoutNs = 3'000'000'000;
-// Acquiring a frame may fail once, e.g. while the sensor starts.
-constexpr int kMaxFailures = 2;
+constexpr uint64_t kAcquireTimeoutNs = 200'000'000;
+constexpr uint64_t kIdleTimeoutNs = 3'000'000'000;
+// 6 s, as the sensor may need seconds to start.
+constexpr int kMaxFailures = 30;
 
 std::mutex open_mutex; // cameras open one at a time
 
@@ -51,6 +54,35 @@ int MaxFps(Argus::SensorMode *mode) {
     return static_cast<int>(std::lround(1e9 / imode->getFrameDurationRange().min()));
 }
 
+Argus::SensorMode *FindBestSensorMode(Argus::CameraDevice *camera, int req_width, int req_height,
+                                      int req_fps) {
+    auto icamera_properties = Argus::interface_cast<Argus::ICameraProperties>(camera);
+    std::vector<Argus::SensorMode *> sensor_modes;
+    icamera_properties->getAllSensorModes(&sensor_modes);
+
+    auto rank = [&](Argus::SensorMode *mode) {
+        const auto size = Argus::interface_cast<Argus::ISensorMode>(mode)->getResolution();
+        const int width = size.width();
+        const int height = size.height();
+        const int area = width * height;
+        const int fps = std::min(MaxFps(mode), req_fps);
+        // Argus stretches a mode of another shape.
+        const bool same_shape =
+            std::abs(1.0 * width / height - 1.0 * req_width / req_height) < 0.05;
+        const bool covers = width >= req_width && height >= req_height;
+        return covers ? std::tuple(true, fps, same_shape, -area)
+                      : std::tuple(false, area, same_shape, fps);
+    };
+
+    Argus::SensorMode *best = nullptr;
+    for (auto mode : sensor_modes) {
+        if (!best || rank(mode) > rank(best)) {
+            best = mode;
+        }
+    }
+    return best;
+}
+
 } // namespace
 
 std::shared_ptr<LibargusCapturer> LibargusCapturer::Create(VideoCaptureConfig config) {
@@ -61,48 +93,48 @@ std::shared_ptr<LibargusCapturer> LibargusCapturer::Create(VideoCaptureConfig co
 
 LibargusCapturer::LibargusCapturer(VideoCaptureConfig config)
     : VideoCapturer(config, config.camera, config.num_streams),
-      config_(config) {
-    for (int i = 0; i < num_streams_; i++) {
-        stream_handlers_.push_back(std::make_unique<StreamHandler>(*this, i));
-    }
-}
+      config_(config) {}
 
 LibargusCapturer::~LibargusCapturer() { Stop(); }
-
-// The frames come on the threads of the stream handlers.
-bool LibargusCapturer::Capture() {
-    wait_.For(std::chrono::seconds(1));
-    for (const auto &handler : stream_handlers_) {
-        if (handler->failures() >= kMaxFailures) {
-            return Lost("it gives no frames");
-        }
-    }
-    return true;
-}
 
 void LibargusCapturer::Open() {
     std::lock_guard<std::mutex> lock(open_mutex);
     camera_provider_ = SharedCameraProvider();
     InitStreams();
+    failures_ = 0;
 
-    for (auto &handler : stream_handlers_) {
-        handler->StartCapture();
-    }
-    if (icapture_session_->repeat(request_.get()) != Argus::STATUS_OK) {
+    auto session = Argus::interface_cast<Argus::ICaptureSession>(capture_session_);
+    if (session->repeat(request_.get()) != Argus::STATUS_OK) {
         throw std::runtime_error("failed to start repeat");
     }
 }
 
-void LibargusCapturer::Close() {
-    if (icapture_session_) {
-        icapture_session_->stopRepeat();
-        icapture_session_->waitForIdle(kAcquireBufferTimeoutNs);
-        icapture_session_ = nullptr;
+// Argus fills all streams at the same time.
+bool LibargusCapturer::Capture() {
+    for (int i = 0; i < num_streams_; i++) {
+        if (!CaptureStream(StreamAt(i))) {
+            return failures_ < kMaxFailures || Lost("it gives no frames");
+        }
     }
-    for (auto &handler : stream_handlers_) {
-        handler->StopCapture();
+    failures_ = 0;
+    return true;
+}
+
+void LibargusCapturer::Close() {
+    if (auto session = Argus::interface_cast<Argus::ICaptureSession>(capture_session_)) {
+        session->stopRepeat();
+        session->waitForIdle(kIdleTimeoutNs);
+    }
+    if (returns_) {
+        std::lock_guard<std::mutex> lock(returns_->mutex);
+        returns_->open = false;
     }
     ClearFrames();
+    for (auto &buffers : buffers_) {
+        for (auto &buffer : buffers) {
+            buffer.argus_buffer.reset();
+        }
+    }
     output_streams_.clear();
     request_.reset();
     capture_session_.reset();
@@ -128,15 +160,15 @@ void LibargusCapturer::InitStreams() {
                                  " available");
     }
 
-    camera_device_ = camera_devices[config_.camera_id];
-    capture_session_.reset(icamera_provider->createCaptureSession(camera_device_));
-    icapture_session_ = Argus::interface_cast<Argus::ICaptureSession>(capture_session_);
-    if (!icapture_session_) {
+    auto *camera = camera_devices[config_.camera_id];
+    capture_session_.reset(icamera_provider->createCaptureSession(camera));
+    auto session = Argus::interface_cast<Argus::ICaptureSession>(capture_session_);
+    if (!session) {
         throw std::runtime_error("failed to get ICaptureSession");
     }
 
     Argus::UniqueObj<Argus::OutputStreamSettings> stream_settings(
-        icapture_session_->createOutputStreamSettings(Argus::STREAM_TYPE_BUFFER));
+        session->createOutputStreamSettings(Argus::STREAM_TYPE_BUFFER));
     auto istream_settings =
         Argus::interface_cast<Argus::IBufferOutputStreamSettings>(stream_settings);
     if (!istream_settings) {
@@ -146,18 +178,18 @@ void LibargusCapturer::InitStreams() {
     istream_settings->setBufferType(Argus::BUFFER_TYPE_EGL_IMAGE);
     istream_settings->setMetadataEnable(true);
 
+    // A new one, as old frames may still hold buffers of the last streams.
+    returns_ = std::make_shared<Returns>();
     output_streams_.resize(num_streams_);
     for (int i = 0; i < num_streams_; i++) {
-        output_streams_[i].reset(icapture_session_->createOutputStream(stream_settings.get()));
+        output_streams_[i].reset(session->createOutputStream(stream_settings.get()));
         if (!output_streams_[i]) {
             throw std::runtime_error("failed to create Argus buffer output stream");
         }
-        if (!stream_handlers_[i]->PrepareBuffers(output_streams_[i].get())) {
-            throw std::runtime_error("failed to prepare capture buffers");
-        }
+        PrepareBuffers(i);
     }
 
-    request_ = Argus::UniqueObj<Argus::Request>(icapture_session_->createRequest());
+    request_ = Argus::UniqueObj<Argus::Request>(session->createRequest());
     auto irequest = Argus::interface_cast<Argus::IRequest>(request_);
     for (int i = 0; i < num_streams_; i++) {
         irequest->enableOutputStream(output_streams_[i].get());
@@ -179,7 +211,7 @@ void LibargusCapturer::InitStreams() {
     if (!isource_settings) {
         throw std::runtime_error("failed to get ISourceSettings");
     }
-    auto mode = FindBestSensorMode(config_.width, config_.height, config_.fps);
+    auto mode = FindBestSensorMode(camera, config_.width, config_.height, config_.fps);
     if (!mode) {
         throw std::runtime_error("the camera has no sensor modes");
     }
@@ -195,167 +227,89 @@ void LibargusCapturer::InitStreams() {
     isource_settings->setGainRange(Argus::Range<float>(1.0f, max_gain));
 }
 
-bool LibargusCapturer::StreamHandler::PrepareBuffers(Argus::OutputStream *stream) {
-    i_buffer_stream_ = Argus::interface_cast<Argus::IBufferOutputStream>(stream);
-    if (!i_buffer_stream_) {
-        ERROR_PRINT("Failed to get IBufferOutputStream");
-        return false;
+void LibargusCapturer::PrepareBuffers(int stream_idx) {
+    auto stream = Argus::interface_cast<Argus::IBufferOutputStream>(output_streams_[stream_idx]);
+    if (!stream) {
+        throw std::runtime_error("failed to get IBufferOutputStream");
     }
 
     EGLDisplay egl_display = GetEglDisplay();
     if (egl_display == EGL_NO_DISPLAY) {
-        return false;
+        throw std::runtime_error("no EGL display");
     }
 
-    Argus::UniqueObj<Argus::BufferSettings> buffer_settings(
-        i_buffer_stream_->createBufferSettings());
+    Argus::UniqueObj<Argus::BufferSettings> buffer_settings(stream->createBufferSettings());
     auto ibuffer_settings = Argus::interface_cast<Argus::IEGLImageBufferSettings>(buffer_settings);
     if (!ibuffer_settings) {
-        ERROR_PRINT("Failed to create IEGLImageBufferSettings");
-        return false;
+        throw std::runtime_error("failed to create IEGLImageBufferSettings");
     }
+    ibuffer_settings->setEGLDisplay(egl_display);
 
-    for (int i = 0; i < kBufferCount; i++) {
+    for (auto &buffer : buffers_[stream_idx]) {
         // The same memory each time the camera opens, as an encoder can only know so many buffers.
-        if (i == static_cast<int>(buffers_.size())) {
-            auto memory = NvDmaBuffer::Create(width(), height());
-            if (!memory) {
-                return false;
-            }
-            buffers_.push_back(std::make_unique<CaptureBuffer>(std::move(memory)));
+        if (!buffer.memory) {
+            buffer.memory = NvDmaBuffer::Create(width(stream_idx), height(stream_idx));
         }
-        CaptureBuffer &buffer = *buffers_[i];
+        if (!buffer.memory) {
+            throw std::runtime_error("no memory for the capture buffers");
+        }
         ibuffer_settings->setEGLImage(buffer.memory->surface()->surfaceList[0].mappedAddr.eglImage);
-        ibuffer_settings->setEGLDisplay(egl_display);
-        buffer.argus_buffer.reset(i_buffer_stream_->createBuffer(buffer_settings.get()));
+        buffer.argus_buffer.reset(stream->createBuffer(buffer_settings.get()));
 
         auto ibuffer = Argus::interface_cast<Argus::IBuffer>(buffer.argus_buffer);
-        if (!ibuffer || !Argus::interface_cast<Argus::IEGLImageBuffer>(buffer.argus_buffer)) {
-            ERROR_PRINT("Failed to create an Argus Buffer");
-            return false;
+        if (!ibuffer) {
+            throw std::runtime_error("failed to create an Argus Buffer");
         }
 
         // The acquired Buffer is matched back to its dmabuf through this pointer.
         ibuffer->setClientData(&buffer);
 
         // Hand the buffer to Argus so it can be filled by the first capture.
-        if (i_buffer_stream_->releaseBuffer(buffer.argus_buffer.get()) != Argus::STATUS_OK) {
-            ERROR_PRINT("Failed to release a Buffer for capture use");
-            return false;
+        if (stream->releaseBuffer(buffer.argus_buffer.get()) != Argus::STATUS_OK) {
+            throw std::runtime_error("failed to release a Buffer for capture use");
         }
     }
-
-    return true;
+    INFO_PRINT("stream %d initialized: %dx%d (zero-copy, %d buffers)", stream_idx,
+               width(stream_idx), height(stream_idx), kBufferCount);
 }
 
-void LibargusCapturer::StreamHandler::CaptureImage() {
+bool LibargusCapturer::CaptureStream(int stream_idx) {
+    auto stream = Argus::interface_cast<Argus::IBufferOutputStream>(output_streams_[stream_idx]);
     Argus::Status status = Argus::STATUS_OK;
-    Argus::Buffer *buffer = i_buffer_stream_->acquireBuffer(kAcquireBufferTimeoutNs, &status);
+    Argus::Buffer *buffer = stream->acquireBuffer(kAcquireTimeoutNs, &status);
     if (status != Argus::STATUS_OK || !buffer) {
-        failures_++;
-        if (status != Argus::STATUS_TIMEOUT) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (status == Argus::STATUS_TIMEOUT) {
+            failures_++;
+        } else {
+            failures_ += kMaxFailures / 2; // lost if it fails again
+            wait_.For(std::chrono::milliseconds(100));
         }
-        return;
-    }
-    failures_ = 0;
-
-    auto ibuffer = Argus::interface_cast<Argus::IBuffer>(buffer);
-    if (!ibuffer) {
-        i_buffer_stream_->releaseBuffer(buffer);
-        return;
-    }
-
-    auto *capture_buffer =
-        static_cast<CaptureBuffer *>(const_cast<void *>(ibuffer->getClientData()));
-    if (!capture_buffer) {
-        i_buffer_stream_->releaseBuffer(buffer);
-        return;
+        return false;
     }
 
     // Argus wrote this capture directly into our NvBufSurface, so there is no copy here at all.
     // The fd handed downstream is the one the sensor pipeline just filled.
+    auto ibuffer = Argus::interface_cast<Argus::IBuffer>(buffer);
+    const auto &memory = static_cast<const CaptureBuffer *>(ibuffer->getClientData())->memory;
     timeval timestamp{};
     if (auto *metadata = Argus::interface_cast<const Argus::ICaptureMetadata>(
             const_cast<Argus::CaptureMetadata *>(ibuffer->getMetadata()))) {
         timestamp = ToTimeval(metadata->getSensorTimestamp());
     }
-    auto frame_buffer = capture_buffer->memory->ToFrame(timestamp);
+    auto frame_buffer = memory->ToFrame(timestamp);
     // Argus fills the buffer again when nobody holds the frame.
     frame_buffer->SetToken(std::shared_ptr<NvDmaBuffer>(
-        capture_buffer->memory.get(),
-        [buffer, returns = returns_, keep = capture_buffer->memory](NvDmaBuffer *) {
+        memory.get(), [stream, buffer, returns = returns_, keep = memory](NvDmaBuffer *) {
             std::lock_guard<std::mutex> lock(returns->mutex);
-            if (returns->stream) {
-                returns->stream->releaseBuffer(buffer);
+            if (returns->open) {
+                stream->releaseBuffer(buffer);
             }
         }));
 
-    if (latency::Enabled()) {
+    if (latency::Enabled() && stream_idx == 0) {
         latency::RecordCapture(latency::SensorUs(timestamp), latency::NowUs());
     }
 
-    capturer_.Publish(frame_buffer, stream_idx_);
-}
-
-void LibargusCapturer::StreamHandler::StartCapture() {
-    failures_ = 0;
-    // A new one, as old frames may still hold buffers of the last stream.
-    returns_ = std::make_shared<Returns>();
-    returns_->stream = i_buffer_stream_;
-    INFO_PRINT("stream %d initialized: %dx%d (zero-copy, %d buffers)", stream_idx_, width(),
-               height(), kBufferCount);
-
-    worker_ =
-        std::make_unique<Worker>("argus buffer stream: " + std::to_string(stream_idx_), [this]() {
-            CaptureImage();
-        });
-    worker_->Run();
-}
-
-LibargusCapturer::StreamHandler::~StreamHandler() { StopCapture(); }
-
-void LibargusCapturer::StreamHandler::StopCapture() {
-    if (i_buffer_stream_) {
-        // Unblocks a worker parked in acquireBuffer().
-        i_buffer_stream_->endOfStream();
-    }
-    worker_.reset();
-    if (returns_) {
-        std::lock_guard<std::mutex> lock(returns_->mutex);
-        returns_->stream = nullptr;
-    }
-    for (auto &buffer : buffers_) {
-        buffer->argus_buffer.reset();
-    }
-    i_buffer_stream_ = nullptr;
-}
-
-Argus::SensorMode *LibargusCapturer::FindBestSensorMode(int req_width, int req_height,
-                                                        int req_fps) {
-    auto icamera_properties = Argus::interface_cast<Argus::ICameraProperties>(camera_device_);
-    std::vector<Argus::SensorMode *> sensor_modes;
-    icamera_properties->getAllSensorModes(&sensor_modes);
-
-    auto rank = [&](Argus::SensorMode *mode) {
-        const auto size = Argus::interface_cast<Argus::ISensorMode>(mode)->getResolution();
-        const int width = size.width();
-        const int height = size.height();
-        const int area = width * height;
-        const int fps = std::min(MaxFps(mode), req_fps);
-        // Argus stretches a mode of another shape.
-        const bool same_shape =
-            std::abs(1.0 * width / height - 1.0 * req_width / req_height) < 0.05;
-        const bool covers = width >= req_width && height >= req_height;
-        return covers ? std::tuple(true, fps, same_shape, -area)
-                      : std::tuple(false, area, same_shape, fps);
-    };
-
-    Argus::SensorMode *best = nullptr;
-    for (auto mode : sensor_modes) {
-        if (!best || rank(mode) > rank(best)) {
-            best = mode;
-        }
-    }
-    return best;
+    Publish(frame_buffer, stream_idx);
+    return true;
 }

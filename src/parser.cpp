@@ -216,15 +216,15 @@ static void ParseCameraControls(CameraConfig &args) {
 // Which stream the recorder and WebRTC read.
 static void ParseStreamSources(CameraConfig &args) {
     args.recorder.stream_idx = ParseEnum(stream_source_table, args.record_source);
-    args.live_stream_idx = ParseEnum(stream_source_table, args.webrtc_source);
+    args.video.live_stream_idx = ParseEnum(stream_source_table, args.webrtc_source);
 
     if (args.video.sub_width <= 0 || args.video.sub_height <= 0) {
-        if (args.recorder.stream_idx != 0 || args.live_stream_idx != 0) {
+        if (args.recorder.stream_idx != 0 || args.video.live_stream_idx != 0) {
             INFO_PRINT("No sub-stream configured, reading both consumers from the main stream.");
         }
         args.video.num_streams = 1;
         args.recorder.stream_idx = 0;
-        args.live_stream_idx = 0;
+        args.video.live_stream_idx = 0;
         return;
     }
 
@@ -239,7 +239,7 @@ static void ParseStreamSources(CameraConfig &args) {
 
 // Bitrates that are not given come from the size and the frame rate of the live stream.
 static void ParseBitrates(CameraConfig &args, bool no_adaptive) {
-    const bool sub = args.live_stream_idx == 1;
+    const bool sub = args.video.live_stream_idx == 1;
     const double pixels = static_cast<double>(sub ? args.video.sub_width : args.video.width) *
                           (sub ? args.video.sub_height : args.video.height);
 
