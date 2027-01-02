@@ -35,8 +35,6 @@ struct CameraConfig {
     // which capture stream each consumer reads from: "main" or "sub"
     std::string record_source = "main";
     std::string webrtc_source = "main";
-    // derived from --webrtc-source, 0: main stream, 1: sub stream
-    int live_stream_idx = 0;
 
     // libcamera control options, parsed into video.controls
     std::string shutter_ = "0";

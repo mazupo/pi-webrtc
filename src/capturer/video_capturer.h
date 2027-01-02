@@ -38,6 +38,7 @@ class VideoCapturer {
 
     const std::string name_; // for the log, e.g. /dev/video0
     const int num_streams_;
+    const int live_stream_idx_;
     std::atomic<int> fps_;
     StoppableWait wait_;
 
@@ -57,6 +58,8 @@ class VideoCapturer {
     // Always false, for Capture() to return.
     bool Lost(const std::string &reason);
 
+    // The order to publish the streams in: the live one first, as each takes up to 1 ms.
+    int StreamAt(int i) const { return (live_stream_idx_ + i) % num_streams_; }
     void SetSize(int width, int height, int stream_idx = 0);
     void Publish(const FrameBufferRef &frame, int stream_idx = 0);
     // Call it before the memory of the last frames goes away.

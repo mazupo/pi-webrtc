@@ -13,6 +13,7 @@ VideoCapturer::VideoCapturer(const VideoCaptureConfig &config, std::string name,
                              std::chrono::seconds retry_interval)
     : name_(std::move(name)),
       num_streams_(std::clamp(num_streams, 1, kMaxStreams)),
+      live_stream_idx_(config.live_stream_idx),
       fps_(config.fps),
       retry_interval_(retry_interval) {
     SetSize(config.width, config.height, 0);

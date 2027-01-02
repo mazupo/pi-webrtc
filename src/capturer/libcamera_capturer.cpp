@@ -37,17 +37,15 @@ libcamera::UniqueFD AllocateDmaBuf(size_t size) {
     return {};
 }
 
-void SyncBuffers(libcamera::Request *request, uint64_t flags) {
+void SyncBuffer(int fd, uint64_t flags) {
     dma_buf_sync sync = {};
     sync.flags = flags;
-    for (const auto &[stream, buffer] : request->buffers()) {
-        int ret;
-        do {
-            ret = ioctl(buffer->planes()[0].fd.get(), DMA_BUF_IOCTL_SYNC, &sync);
-        } while (ret < 0 && (errno == EINTR || errno == EAGAIN));
-        if (ret < 0) {
-            ERROR_PRINT("Failed to sync a camera buffer: %s", strerror(errno));
-        }
+    int ret;
+    do {
+        ret = ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+    } while (ret < 0 && (errno == EINTR || errno == EAGAIN));
+    if (ret < 0) {
+        ERROR_PRINT("Failed to sync a camera buffer: %s", strerror(errno));
     }
 }
 
@@ -423,16 +421,16 @@ void LibcameraCapturer::RequestComplete(libcamera::Request *request) {
     const bool traced = latency::Enabled();
     const int64_t callback_start_us = traced ? latency::NowUs() : 0;
 
-    // The CPU caches these buffers, so drop stale lines before reading what the ISP wrote.
-    SyncBuffers(request, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
-
-    for (int i = 0; i < num_streams_; i++) {
+    for (int n = 0; n < num_streams_; n++) {
+        const int i = StreamAt(n);
         auto *buffer = request->findBuffer(camera_config_->at(i).stream());
         if (!buffer) {
             continue;
         }
 
         int fd = buffer->planes()[0].fd.get();
+        // The CPU caches these buffers, so drop stale lines before reading what the ISP wrote.
+        SyncBuffer(fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
         void *data = mapped_buffers_[fd].first;
         int length = mapped_buffers_[fd].second;
         timeval tv = ToTimeval(buffer->metadata().timestamp);
@@ -448,9 +446,9 @@ void LibcameraCapturer::RequestComplete(libcamera::Request *request) {
         }
 
         Publish(frame_buffer, i);
+        SyncBuffer(fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
     }
 
-    SyncBuffers(request, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
     request->reuse(libcamera::Request::ReuseBuffers);
 
     {
